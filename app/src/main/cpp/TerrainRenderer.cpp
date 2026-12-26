@@ -28,9 +28,33 @@ void barrier(VkCommandBuffer cmd, VkImage image, VkImageSubresourceRange range, 
 
 }
 
+namespace {
+constexpr uint32_t kMaxDepthResolution = 320;
+
+constexpr size_t kDepthSlotFloats = 2 * kMaxDepthResolution * kMaxDepthResolution;
+constexpr double kDepthFade = 0.1;     // seconds for a new image to take effect, about the time between them
+constexpr double kDepthLifetime = 1.0;
+constexpr float kLeaveOutInFront = 0.2f;  // metres
+
+// Matches the buffer in terrain.vert.
+struct DepthHeader {
+    struct View { Mat4 toCamera, fromCamera; float tangents[4]; } views[12];
+    float weights[6];
+    int32_t slots[6];
+    float width, depth;
+    int32_t resolution, padding;
+};
+static_assert(sizeof(DepthHeader) == 12 * 144 + 64);
+}
+
 TerrainRenderer::TerrainRenderer(const VulkanContext& vk, AAssetManager* assets, VkRenderPass renderPass,
                                  VkSampleCountFlagBits samples) : m_vk(vk) {
     loadDiffuse(assets);
+    for (auto& b : m_depthHeaders) {
+        b = vk.createMappedBuffer(sizeof(DepthHeader), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        memset(b.mapped, 0, sizeof(DepthHeader));
+    }
+    m_depths = vk.createMappedBuffer(kDepthSlots * kDepthSlotFloats * sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     createDescriptors();
     createPipeline(renderPass, samples);
 }
@@ -43,6 +67,8 @@ TerrainRenderer::~TerrainRenderer() {
     vkDestroySampler(m_vk.device, m_heightSampler, nullptr);
     vkDestroySampler(m_vk.device, m_diffuseSampler, nullptr);
     m_vk.destroy(m_diffuse);
+    for (auto& b : m_depthHeaders) m_vk.destroy(b);
+    m_vk.destroy(m_depths);
     destroyTerrain();
 }
 
@@ -64,12 +90,14 @@ void TerrainRenderer::setTerrain(const Terrain& terrain) {
 void TerrainRenderer::bindImage(uint32_t binding, VkSampler sampler, VkImageView view) const {
     const VkDescriptorImageInfo image{sampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-    write.dstSet = m_set;
     write.dstBinding = binding;
     write.descriptorCount = 1;
     write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     write.pImageInfo = &image;
-    vkUpdateDescriptorSets(m_vk.device, 1, &write, 0, nullptr);
+    for (VkDescriptorSet set : m_sets) {
+        write.dstSet = set;
+        vkUpdateDescriptorSets(m_vk.device, 1, &write, 0, nullptr);
+    }
 }
 
 void TerrainRenderer::createGrid(const Terrain& t) {
@@ -186,23 +214,38 @@ void TerrainRenderer::createDescriptors() {
 
     const VkDescriptorSetLayoutBinding bindings[] = {
         {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-        {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
+        {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
+        {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr}};
     VkDescriptorSetLayoutCreateInfo layout{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    layout.bindingCount = 2;
+    layout.bindingCount = std::size(bindings);
     layout.pBindings = bindings;
     VK_CHECK(vkCreateDescriptorSetLayout(m_vk.device, &layout, nullptr, &m_setLayout));
 
-    const VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2};
+    const VkDescriptorPoolSize poolSizes[] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * kFramesInFlight},
+                                              {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 * kFramesInFlight}};
     VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    pool.maxSets = 1;
-    pool.poolSizeCount = 1;
-    pool.pPoolSizes = &poolSize;
+    pool.maxSets = kFramesInFlight;
+    pool.poolSizeCount = std::size(poolSizes);
+    pool.pPoolSizes = poolSizes;
     VK_CHECK(vkCreateDescriptorPool(m_vk.device, &pool, nullptr, &m_descriptorPool));
     VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     alloc.descriptorPool = m_descriptorPool;
-    alloc.descriptorSetCount = 1;
-    alloc.pSetLayouts = &m_setLayout;
-    VK_CHECK(vkAllocateDescriptorSets(m_vk.device, &alloc, &m_set));
+    std::array<VkDescriptorSetLayout, kFramesInFlight> layouts;
+    layouts.fill(m_setLayout);
+    alloc.descriptorSetCount = kFramesInFlight;
+    alloc.pSetLayouts = layouts.data();
+    VK_CHECK(vkAllocateDescriptorSets(m_vk.device, &alloc, m_sets.data()));
+    for (uint32_t i = 0; i < kFramesInFlight; ++i) {
+        const VkDescriptorBufferInfo buffers[] = {{m_depthHeaders[i].handle, 0, VK_WHOLE_SIZE}, {m_depths.handle, 0, VK_WHOLE_SIZE}};
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet = m_sets[i];
+        write.dstBinding = 2;
+        write.descriptorCount = 2;  // continues into binding 3
+        write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        write.pBufferInfo = buffers;
+        vkUpdateDescriptorSets(m_vk.device, 1, &write, 0, nullptr);
+    }
 
     bindImage(1, m_diffuseSampler, m_diffuse.view);
 }
@@ -228,10 +271,98 @@ void TerrainRenderer::createPipeline(VkRenderPass renderPass, VkSampleCountFlagB
     m_pipeline = m_vk.createPipeline(desc);
 }
 
-void TerrainRenderer::draw(VkCommandBuffer cmd, const std::array<Mat4, 2>& modelViewProjection) const {
+// Replaces the marked depths in a row of an image with the nearest ones beside them.
+static void fillGaps(const float* in, float* out, const uint8_t* marked, int size) {
+    auto known = [&](int i) { return !marked[i] && in[i] > 0; };
+    for (int i = 0; i < size;) {
+        if (!marked[i]) { ++i; continue; }
+        const int first = i;
+        while (i < size && marked[i]) ++i;
+        int l = first - 1, r = i;
+        while (l >= 0 && !known(l)) --l;
+        while (r < size && !known(r)) ++r;
+        const float before = l >= 0 ? in[l] : 0, after = r < size ? in[r] : 0;
+        const bool sameSurface = std::isfinite(before) && std::isfinite(after) && std::abs(before - after) < 0.1f * std::min(before, after);
+        for (int k = first; k < i; ++k) {
+            const float t = float(k - first + 1) / (i - first + 1);
+            out[k] = before <= 0 ? after : after <= 0 ? before : sameSurface ? before + (after - before) * t : t < 0.5f ? before : after;
+        }
+    }
+}
+
+void TerrainRenderer::addDepthImage(const DepthSensor::Image& image, double time, const std::vector<DepthSensor::Ball>& leaveOut) {
+    const uint32_t size = image.resolution;
+    if (!image.depths || size > kMaxDepthResolution) return;
+    if (!m_depthImages.empty() && m_depthImages.front().image.resolution != size) m_depthImages.clear();
+    const uint32_t slot = m_nextDepthSlot;
+    m_nextDepthSlot = (slot + 1) % kDepthSlots;
+    float* out = static_cast<float*>(m_depths.mapped) + size_t(slot) * 2 * size * size;
+    memcpy(out, image.depths, 2 * sizeof(float) * size * size);
+
+    std::vector<uint8_t> marked(leaveOut.empty() ? 0 : size * size);
+    for (int eye = 0; eye < 2 && !leaveOut.empty(); ++eye, out += size * size) {
+        const float* in = image.depths + eye * size * size;
+        std::fill(marked.begin(), marked.end(), 0);
+        const Mat4 toCamera = rigidInverse(fromPose(image.poses[eye]));
+        const XrFovf& fov = image.fovs[eye];
+        const float left = std::tan(fov.angleLeft), top = std::tan(fov.angleUp);
+        const float stepX = (std::tan(fov.angleRight) - left) / size, stepY = (std::tan(fov.angleDown) - top) / size;
+        for (const auto& ball : leaveOut) {
+            // Take a whole disc of the image, whatever its depth. One of the depth cameras can't see
+            // a strip beside close objects, and the runtime makes up distances for it that lie
+            // between the object and the background. Only things well in front of the ball stay.
+            const XrVector3f c = transformPoint(toCamera, ball.centre);
+            const float distance = -c.z;
+            if (distance < 0.05f) continue;
+            const float x = (c.x / distance - left) / stepX - 0.5f, y = (c.y / distance - top) / stepY - 0.5f;
+            const float radius = ball.radius / distance / stepX;
+            const int y0 = std::max(0, int(std::ceil(y - radius))), y1 = std::min(int(size) - 1, int(std::floor(y + radius)));
+            for (int row = y0; row <= y1; ++row) {
+                const float half = std::sqrt(std::max(0.0f, radius * radius - (row - y) * (row - y)));
+                const int x0 = std::max(0, int(std::ceil(x - half))), x1 = std::min(int(size) - 1, int(std::floor(x + half)));
+                for (int column = x0; column <= x1; ++column) {
+                    const float d = in[row * size + column];
+                    if (d <= 0 || d > distance - kLeaveOutInFront) marked[row * size + column] = 1;
+                }
+            }
+        }
+        for (uint32_t row = 0; row < size; ++row) fillGaps(in + row * size, out + row * size, marked.data() + row * size, int(size));
+    }
+    m_depthImages.push_front({image, time, slot});
+    m_depthImages.front().image.depths = nullptr;  // only valid until the next one is acquired
+    if (m_depthImages.size() > kDepthImages) m_depthImages.pop_back();
+}
+
+bool TerrainRenderer::setDepthImages(uint32_t frame, double time, const Mat4& terrainToWorld, const Terrain& terrain) {
+    while (!m_depthImages.empty() && time - m_depthImages.back().added > kDepthLifetime) m_depthImages.pop_back();
+    DepthHeader header{};
+    const Mat4 worldToTerrain = rigidInverse(terrainToWorld);
+    // The newest image fades in while the oldest fades out, so that nothing jumps.
+    const float fade = m_depthImages.empty() ? 0 : float(std::min(1.0, (time - m_depthImages.front().added) / kDepthFade));
+    for (size_t i = 0; i < m_depthImages.size(); ++i) {
+        const DepthImage& d = m_depthImages[i];
+        header.weights[i] = m_depthImages.size() == 1 ? 1 : i == 0 ? fade : i == kDepthImages - 1 ? 1 - fade : 1;
+        header.slots[i] = int32_t(d.slot);
+        header.resolution = int32_t(d.image.resolution);
+        for (int eye = 0; eye < 2; ++eye) {
+            DepthHeader::View& view = header.views[2 * i + eye];
+            view.fromCamera = worldToTerrain * fromPose(d.image.poses[eye]);
+            view.toCamera = rigidInverse(view.fromCamera);
+            const XrFovf& fov = d.image.fovs[eye];
+            const float angles[] = {fov.angleLeft, fov.angleRight, fov.angleUp, fov.angleDown};
+            for (int k = 0; k < 4; ++k) view.tangents[k] = std::tan(angles[k]);
+        }
+    }
+    header.width = terrain.width();
+    header.depth = terrain.depth();
+    memcpy(m_depthHeaders[frame].mapped, &header, sizeof(header));
+    return !m_depthImages.empty();
+}
+
+void TerrainRenderer::draw(VkCommandBuffer cmd, uint32_t frame, const std::array<Mat4, 2>& modelViewProjection) const {
     const VkDeviceSize offset = 0;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 0, 1, &m_set, 0, nullptr);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 0, 1, &m_sets[frame], 0, nullptr);
     vkCmdPushConstants(cmd, m_pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(modelViewProjection), modelViewProjection.data());
     vkCmdBindVertexBuffers(cmd, 0, 1, &m_vertices.handle, &offset);
     vkCmdBindIndexBuffer(cmd, m_indices.handle, 0, VK_INDEX_TYPE_UINT32);

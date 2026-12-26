@@ -7,6 +7,7 @@ layout(set = 0, binding = 1) uniform sampler2DArray diffuseMaps;
 
 layout(location = 0) in vec2 inUv;
 layout(location = 1) in float inHeight;
+layout(location = 2) in float inVisibility;
 layout(location = 0) out vec4 outColor;
 
 // Sampled once, outside any branch, so that mip selection is always well defined.
@@ -66,5 +67,6 @@ void main() {
     vec3 color = bySlope(acos(clamp(normal.z, -1.0, 1.0)), inHeight);
     vec3 toLight = normalize(vec3(-1.0, 0.5, 1.0));
     float diffuse = clamp(dot(normal, toLight), 0.0, 1.0);
-    outColor = vec4(srgbToLinear(clamp(color * (diffuse + 0.1), 0.0, 1.0)), 1.0);
+    // Premultiplied alpha. Black is see-through on an additive display.
+    outColor = vec4(srgbToLinear(clamp(color * (diffuse + 0.1), 0.0, 1.0)) * inVisibility, inVisibility);
 }

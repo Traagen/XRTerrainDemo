@@ -1,6 +1,7 @@
 #include "App.h"
 #include "Permissions.h"
 #include "XrMath.h"
+#include <sys/system_properties.h>
 #include <algorithm>
 #include <chrono>
 #include <cstring>
@@ -31,6 +32,7 @@ constexpr XrDuration kReselectHold = 2'000'000'000;  // keep holding, to choose 
 constexpr float kMaxGazeAngle = 0.4f, kSwitchMargin = 0.09f;  // radians, about 23 and 5 degrees
 constexpr float kAimMargin = 0.15f;  // metres around the terrain that still count as pointing at it
 constexpr uint32_t kMaxPermissionRequests = 5;
+constexpr XrDuration kMaxDepthAge = 500'000'000;  // nanoseconds
 constexpr double kMeshInterval = 0.5, kMeshLogInterval = 10.0;  // seconds
 
 constexpr Color kSurfaceEdge{0.1f, 0.4f, 1.0f, 0.8f};
@@ -86,6 +88,8 @@ App::~App() {
     m_terrainRenderer.reset();
     m_overlay.reset();
     m_sceneMeshRenderer.reset();
+    m_depthSensor.reset();
+    m_handOccluder.reset();
     if (m_scan.valid()) m_scan.wait();
     m_sceneMesh.reset();
     if (m_terrainAnchor) xrDestroySpace(m_terrainAnchor);
@@ -115,7 +119,8 @@ void App::createInstance() {
 
     const char* extensions[] = {XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME,
                                 XR_EXT_HAND_INTERACTION_EXTENSION_NAME, XR_ANDROID_TRACKABLES_EXTENSION_NAME,
-                                XR_ANDROID_SCENE_MESHING_EXTENSION_NAME};
+                                XR_ANDROID_SCENE_MESHING_EXTENSION_NAME, XR_ANDROID_DEPTH_TEXTURE_EXTENSION_NAME,
+                                XR_EXT_HAND_TRACKING_EXTENSION_NAME};
     XrInstanceCreateInfoAndroidKHR androidInfo{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
     androidInfo.applicationVM = m_app->activity->vm;
     androidInfo.applicationActivity = m_app->activity->clazz;
@@ -131,6 +136,8 @@ void App::createInstance() {
     systemInfo.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
     XR_CHECK(xrGetSystem(m_instance, &systemInfo, &m_system));
     m_meshingSupported = SceneMesh::isSupported(m_instance, m_system);
+    m_depthSupported = DepthSensor::isSupported(m_instance, m_system);
+    m_handsSupported = HandOccluder::isSupported(m_instance, m_system);
     m_createAnchor = xrFunction<PFN_xrCreateAnchorSpaceANDROID>(m_instance, "xrCreateAnchorSpaceANDROID");
 
     // Prefer additive, which is how see-through glasses such as the Aura (and the HoloLens)
@@ -554,24 +561,37 @@ void App::onAppCommand(int32_t command) {
     startSensing();
 }
 
-// Starts reading the room, asking for permission first if needed. Reopening the app from the
-// launcher closes the prompt without an answer, so that case asks again.
+// Starts whatever the user has allowed, and asks for one missing permission at a time.
 void App::startSensing() {
-    if (m_prompting || m_sceneMesh || m_terrain) return;
-    if (m_meshingSupported && hasPermission(m_app->activity, SceneMesh::kPermission)) {
-        m_sceneMesh = std::make_unique<SceneMesh>(m_instance, m_system, m_session);
-        return;
+    if (m_prompting) return;
+    if (!m_sceneMesh) {
+        if (m_terrain) return;  // floating, because the room can't be read
+        if (m_meshingSupported && hasPermission(m_app->activity, SceneMesh::kPermission)) {
+            m_sceneMesh = std::make_unique<SceneMesh>(m_instance, m_system, m_session);
+            startDepthSensor();
+        } else {
+            if (m_meshingSupported && ask(SceneMesh::kPermission, m_roomRequests)) return;
+            LOGI("Surface detection isn't available");
+            placeFloatingTerrain();
+            return;
+        }
     }
-    const bool declined = m_permissionRequests > 0 && wasPermissionDeclined(m_app->activity, SceneMesh::kPermission);
-    if (!m_meshingSupported || declined || m_permissionRequests >= kMaxPermissionRequests) {
-        LOGI("Surface detection isn't available");
-        placeFloatingTerrain();
-        return;
-    }
-    ++m_permissionRequests;
-    LOGI("Asking to read the room (%u)", m_permissionRequests);
+    if (m_handOccluder || !m_handsSupported) return;
+    if (hasPermission(m_app->activity, HandOccluder::kPermission))
+        m_handOccluder = std::make_unique<HandOccluder>(m_instance, m_session, *m_vk, m_renderPass, kSamples);
+    else if (!ask(HandOccluder::kPermission, m_handRequests))
+        LOGI("Hand tracking not allowed");
+}
+
+// Shows a permission prompt, unless the user has already answered it. Reopening the app from
+// the launcher closes the prompt without an answer, so that case asks again.
+bool App::ask(const char* permission, uint32_t& requests) {
+    if (requests >= kMaxPermissionRequests || (requests > 0 && wasPermissionDeclined(m_app->activity, permission))) return false;
+    ++requests;
+    LOGI("Asking for %s (%u)", permission, requests);
     m_prompting = true;
-    requestPermission(m_app->activity, SceneMesh::kPermission);
+    requestPermission(m_app->activity, permission);
+    return true;
 }
 
 // Reads the room and finds surfaces in the background, because that can take longer than a frame.
@@ -618,6 +638,38 @@ void App::updateSurfaces(XrTime displayTime) {
         scan.findTime = now() - read;
         return scan;
     });
+}
+
+void App::startDepthSensor() {
+    m_depthSensor.reset();
+    if (m_depthSupported && m_occlusion != Occlusion::Mesh)
+        m_depthSensor = std::make_unique<DepthSensor>(m_instance, m_session, m_occlusion == Occlusion::Smooth);
+    else LOGI("Live depth off, using the room mesh");
+}
+
+// Passes the newest depth image to the terrain. False if the room mesh should hide the terrain instead.
+bool App::updateRealDepth(XrTime displayTime) {
+    DepthSensor::Image image;
+    if (m_depthSensor) {
+        const double start = now();
+        image = m_depthSensor->acquire(m_space, displayTime);
+        if (image.depths && displayTime - image.captured > kMaxDepthAge) image = {};
+        if (!image.depths) {
+            ++m_depthStats.missing;
+        } else if (image.captured != m_depthStats.last) {
+            m_depthStats.last = image.captured;
+            // The tracked hands do a better job of hiding the terrain, so leave them out of the depth.
+            m_terrainRenderer->addDepthImage(image, start, m_handOccluder ? m_handOccluder->enclose(m_space, image.captured) : std::vector<DepthSensor::Ball>{});
+            m_depthStats.ages.push_back((displayTime - image.captured) * 1e-6f);
+            uint32_t known = 0;
+            const uint32_t count = 2 * image.resolution * image.resolution;
+            for (uint32_t i = 0; i < count; i += 64) known += image.depths[i] > 0;
+            m_depthStats.known += float(known) / (count / 64);
+            ++m_depthStats.images;
+        }
+        m_depthStats.costs.push_back(float(now() - start) * 1e3f);
+    }
+    return m_terrainRenderer->setDepthImages(m_frameIndex, now(), terrainToWorld(), *m_terrain);
 }
 
 void App::updateOccluderBase() {
@@ -801,11 +853,16 @@ bool App::renderViews(XrTime displayTime, std::array<XrCompositionLayerProjectio
     vkCmdSetViewport(frame.cmd, 0, 1, &viewport);
     vkCmdSetScissor(frame.cmd, 0, 1, &scissor);
     // The real room goes first, so that its depth hides the parts of the terrain behind it.
-    if (m_terrain) m_sceneMeshRenderer->drawOccluder(frame.cmd, m_frameIndex, viewProjection);
-    else m_sceneMeshRenderer->drawWireframe(frame.cmd, m_frameIndex, viewProjection);
+    const bool live = m_terrain && updateRealDepth(displayTime);
+    if (m_terrain && !live) m_sceneMeshRenderer->drawOccluder(frame.cmd, m_frameIndex, viewProjection);
+    if (!m_terrain) m_sceneMeshRenderer->drawWireframe(frame.cmd, m_frameIndex, viewProjection);
+    if (m_terrain && m_handOccluder) {
+        m_handOccluder->update(m_space, displayTime);
+        m_handOccluder->draw(frame.cmd, m_frameIndex, viewProjection);
+    }
     if (m_terrain) {
         const Mat4 model = terrainToWorld();
-        m_terrainRenderer->draw(frame.cmd, {viewProjection[0] * model, viewProjection[1] * model});
+        m_terrainRenderer->draw(frame.cmd, m_frameIndex, {viewProjection[0] * model, viewProjection[1] * model});
     }
     buildOverlay((views[0].pose.position + views[1].pose.position) * 0.5f);
     m_overlay->draw(frame.cmd, m_frameIndex, viewProjection);
@@ -828,4 +885,21 @@ void App::logFrameRate() {
     LOGI("%.1f fps", m_framesSinceLog / (t - m_lastLogTime));
     m_framesSinceLog = 0;
     m_lastLogTime = t;
+
+    auto& stats = m_depthStats;
+    if (!stats.costs.empty()) {
+        const auto [age, oldest] = medianAndMax(stats.ages);
+        const auto [cost, slowest] = medianAndMax(stats.costs);
+        LOGI("  live depth: %u images, %.0f ms old when shown (at most %.0f), %.0f%% known; read in %.2f ms (at most %.2f); missing in %u frames",
+             stats.images, age, oldest, stats.images ? 100 * stats.known / stats.images : 0, cost, slowest, stats.missing);
+    }
+    stats = {.last = stats.last};
+
+    // For comparing: adb shell setprop debug.xrterrain.occlusion raw|smooth|mesh
+    char value[PROP_VALUE_MAX] = "";
+    __system_property_get("debug.xrterrain.occlusion", value);
+    const Occlusion wanted = !strcmp(value, "mesh") ? Occlusion::Mesh : !strcmp(value, "smooth") ? Occlusion::Smooth : Occlusion::Raw;
+    if (wanted == m_occlusion) return;
+    m_occlusion = wanted;
+    if (m_sceneMesh) startDepthSensor();
 }

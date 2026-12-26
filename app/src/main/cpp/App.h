@@ -1,5 +1,7 @@
 #pragma once
 #include "Common.h"
+#include "DepthSensor.h"
+#include "HandOccluder.h"
 #include "OverlayRenderer.h"
 #include "SceneMesh.h"
 #include "SceneMeshRenderer.h"
@@ -90,6 +92,9 @@ private:
     void renderFrame();
     bool renderViews(XrTime displayTime, std::array<XrCompositionLayerProjectionView, 2>& layerViews);
     void logFrameRate();
+    void startDepthSensor();
+    bool ask(const char* permission, uint32_t& requests);
+    bool updateRealDepth(XrTime displayTime);
 
     android_app* m_app;
     XrInstance m_instance = XR_NULL_HANDLE;
@@ -116,13 +121,18 @@ private:
     uint32_t m_frameIndex = 0;
 
     std::unique_ptr<SceneMesh> m_sceneMesh;  // null until the user allows it
+    std::unique_ptr<DepthSensor> m_depthSensor;
+    std::unique_ptr<HandOccluder> m_handOccluder;  // null until the user allows it
+    bool m_depthSupported = false, m_handsSupported = false;
+    enum class Occlusion { Raw, Smooth, Mesh } m_occlusion = Occlusion::Raw;
+    struct { std::vector<float> ages, costs; uint32_t images = 0, missing = 0; float known = 0; XrTime last = 0; } m_depthStats;
     std::future<Scan> m_scan;                // running in the background; it alone uses m_sceneMesh
     std::vector<Surface> m_surfaces;
     SceneMesh::Timing m_meshTiming;  // since the last log
     PFN_xrCreateAnchorSpaceANDROID m_createAnchor = nullptr;
     bool m_meshingSupported = false;
     bool m_prompting = false;  // a permission prompt is open
-    uint32_t m_permissionRequests = 0;
+    uint32_t m_roomRequests = 0, m_handRequests = 0;
     double m_lastMeshTime = 0, m_lastMeshLog = 0;
 
     std::unique_ptr<Terrain> m_terrain;  // null while the user is choosing a surface
