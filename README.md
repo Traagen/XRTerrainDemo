@@ -18,6 +18,7 @@ This is a port of the DirectX version of [HoloLensTerrainGenDemo](https://github
   - **Noise**, which shapes white noise with a pink noise filter through a 2D FFT.
   - **Ridged noise**, which folds noise into sharp crests and bends them into winding mountain ranges.
   - **Uplift and rivers**, where mountains rise while rivers cut branching valleys into them.
+  - **Space colonization**, which grows ridges from summits the way veins grow in a leaf, and turns the branches into mountains.
   - **Sand dunes**, which the wind piles up and keeps moving while you watch.
 - Optional **volcanoes** with glowing lava flows, and **impact craters**, on top of any terrain but the dunes.
 - Optional **ice ages**: glaciers grow, flow downhill, carve out hollows and wide valleys, pile up moraines, and melt again. Their meltwater spreads gravel over the valleys below. The ice moves by [iSOSIA](https://doi.org/10.1029/2010JF001900), a model from glacier research.
@@ -165,6 +166,12 @@ Choose a generator from the list at the top of the **Generator** page. Each has 
 | Uneven rock | Rivers | How much harder some of the rock is, which rivers take longer to cut |
 | Steepest slope | Rivers | How steep slopes can get before they slide |
 | Age | Rivers | How long the mountains rise. Young ones still have uncut plateaus |
+| Summits | Space colonization | How many places ridges grow from. Ridges from different summits never meet, so there is a valley between them |
+| Ridge spacing | Space colonization | Distance between the main ridges |
+| Smaller spurs | Space colonization | How many times smaller ridges fill the space between the others |
+| Covered land | Space colonization | How much of the land gets mountains |
+| Winding | Space colonization | How much the ridges bend |
+| Slopes | Space colonization | How steep the sides of the ridges are |
 | Sand | Dunes | How much there is. A little makes separate crescents on bare ground, and more makes long ridges |
 | Wind direction | Dunes | Where the wind blows to. 0° is to the right, and 90° to the back |
 | Wind swings by | Dunes | How far the wind turns to either side now and then. Large values make long dunes along the wind |
@@ -172,10 +179,10 @@ Choose a generator from the list at the top of the **Generator** page. Each has 
 | Wind speed | Dunes | How fast the dunes grow and move |
 | When grown | Dunes | Whether the wind keeps blowing. The dunes keep moving then, which also keeps the processor busy |
 | Border width | All | How wide the strip is where the ground comes down to the border. High ground needs more room than low ground, and gets it |
-| Erosion | All but dunes | How much rain falls once the terrain has its shape, and after any glaciers. Terrains with rivers get less of it, because they are eroded already |
+| Erosion | All but dunes | How much rain falls once the terrain has its shape, and after any glaciers. Rivers and space colonization get less of it, because it would fill their valleys |
 | Growth speed | All but dunes | Steps for each frame |
 
-Settings that need the terrain to grow again take effect when you let go of the slider, such as most of those for faults, rivers and dunes. The others change it as you drag.
+Settings that need the terrain to grow again take effect when you let go of the slider, such as most of those for faults, rivers, space colonization and dunes. The others change it as you drag.
 
 ## Landmark settings
 
@@ -218,7 +225,7 @@ The model treats the terrain as a mountain range 15 km across. Real ice ages tak
 | `windows` | The Windows app, its build files and its materials (BC7) |
 | `tools/pack_materials.py` | Makes the material files from the original scans |
 
-The terrain is in `Terrain`, `SpectralNoise`, `RidgedNoise`, `RiverErosion`, `SandDunes`, `Landmarks`, `GlacialErosion`, `IceFlow`, `Erosion` and `TerrainLighting`, its drawing in `TerrainRenderer`, and the control panel in `Hud`.
+The terrain is in `Terrain`, `SpectralNoise`, `RidgedNoise`, `RiverErosion`, `RidgeGrowth`, `SandDunes`, `Landmarks`, `GlacialErosion`, `IceFlow`, `Erosion` and `TerrainLighting`, its drawing in `TerrainRenderer`, and the control panel in `Hud`.
 
 You only need `tools/pack_materials.py` to change the materials. The start of the script explains how to use it.
 
@@ -227,6 +234,7 @@ You only need `tools/pack_materials.py` to change the materials. The start of th
 - Terrain materials from [Poly Haven](https://polyhaven.com) (CC0): Rocky Terrain 02, Aerial Ground Rock, Rock Face 03, Gray Rocks, Snow 02 and Dense Sand
 - Glaciers based on iSOSIA, from [spm](https://github.com/annvrowan/isosia.py) by David L. Egholm, Ann V. Rowan and contributors (MIT), and described in Egholm et al. (2011), [Modeling the flow of glaciers in steep terrains](https://doi.org/10.1029/2010JF001900)
 - River erosion after Braun and Willett (2013), [A very efficient O(n), implicit and parallel method to solve the stream power equation](https://doi.org/10.1016/j.geomorph.2012.10.008)
+- Ridges based on Runions, Lane and Prusinkiewicz (2007), [Modeling Trees with a Space Colonization Algorithm](https://algorithmicbotany.org/papers/colonization.egwnp2007.html), which is adapted here to make heights
 - Dunes after Werner (1995), [Eolian dunes: Computer simulations and attractor interpretation](https://doi.org/10.1130/0091-7613(1995)023%3C1107:EDCSAA%3E2.3.CO;2)
 - [PocketFFT](https://github.com/mreineck/pocketfft) (BSD 3-Clause)
 - [stb_truetype](https://github.com/nothings/stb) (public domain or MIT)

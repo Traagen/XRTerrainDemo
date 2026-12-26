@@ -64,6 +64,15 @@ constexpr Setting kRiverSettings[] = {
     kBorder, kErosion, kSpeed,
 };
 
+constexpr Setting kColonizationSettings[] = {
+    {"Summits", &GeneratorSettings::summits, 1, 10, 1, "%.0f", 1},
+    {"Ridge spacing", &GeneratorSettings::ridgeSpacing, 0.6f, 2.5f, 0.1f, "%.0f%%", 100},
+    {"Smaller spurs", &GeneratorSettings::spurs, 0, 3, 1, "%.0f", 1},
+    {"Covered land", &GeneratorSettings::cover, 0.2f, 1, 0.05f, "%.0f%%", 100},
+    {"Winding", &GeneratorSettings::winding, 0, 1, 0.05f, "%.0f%%", 100},
+    {"Slopes", &GeneratorSettings::ridgeSlope, 0.4f, 2, 0.1f, "%.0f%%", 100},
+    kBorder, kErosion, kSpeed,
+};
 constexpr Setting kDuneSettings[] = {
     {"Sand", &GeneratorSettings::sand, 0.2f, 3, 0.1f, "%.0f%%", 100},
     {"Wind direction", &GeneratorSettings::windDirection, -180, 180, 5, "%.0f\u00b0", 1},
@@ -80,6 +89,7 @@ constexpr Generator kGenerators[] = {
     {Method::Noise, "Noise (FFT)", kNoiseSettings},
     {Method::Ridges, "Ridged noise", kRidgeSettings},
     {Method::Rivers, "Uplift and rivers", kRiverSettings},
+    {Method::Colonization, "Space colonization", kColonizationSettings},
     {Method::Dunes, "Sand dunes", kDuneSettings},
 };
 

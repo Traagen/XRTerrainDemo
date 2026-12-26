@@ -18,7 +18,7 @@ constexpr float kUsualPeak = 0.3f;     // metres, for a side of kUsualSide
 constexpr unsigned kNoiseSteps = 240;  // only for the animation, because the noise has no steps of its own
 constexpr float kRainPerSample = 0.7f;  // drops, for the usual erosion
 constexpr float kDuneHeight = 1.15f;     // compared to real dunes of the same width
-constexpr float kRainAfterRivers = 0.3f;  // part of the usual
+constexpr float kRainAfterRivers = 0.3f, kRainOnBranches = 0.5f;  // parts of the usual
 constexpr float kBroadReach = 0.08f;    // parts of the shorter side that the ground is averaged over to tell high from low
 constexpr float kFrameBudget = 0.004f;  // seconds for extra steps
 
@@ -83,6 +83,19 @@ bool Terrain::update() {
         if (m_changed) shapeBorder();
         return true;
     }
+    if (m_settings.method == GeneratorSettings::Method::Colonization) {
+        const float unit = kUsualPeak * m_sizeScale;
+        if (!m_ridges) {
+            const RidgeGrowth::Settings settings{unsigned(m_settings.summits), m_settings.ridgeSpacing, unsigned(m_settings.spurs), m_settings.cover, m_settings.winding, m_settings.ridgeSlope};
+            m_ridges = std::make_unique<RidgeGrowth>(m_columns, m_rows, m_width, m_depth, unit, settings, m_seed);
+        }
+        m_changed = m_ridges->update(m_grown, unit * m_settings.height, unsigned(m_settings.speed));
+        if (m_changed) {
+            ++m_iteration;
+            shapeBorder();
+        }
+        return true;
+    }
     const auto start = std::chrono::steady_clock::now();
     for (int i = 0; i < int(m_settings.speed); ++i) {
         if (i > 0 && std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count() > kFrameBudget) break;
@@ -98,6 +111,7 @@ unsigned Terrain::stepCount() const {
     case GeneratorSettings::Method::Noise:
     case GeneratorSettings::Method::Ridges: return kNoiseSteps;
     case GeneratorSettings::Method::Rivers: return unsigned(std::lround(m_settings.riverAge * RiverErosion::kUsualSteps));
+    case GeneratorSettings::Method::Colonization: return m_ridges && m_ridges->finished() ? m_iteration : m_iteration + 1;  // it ends when all space is taken
     case GeneratorSettings::Method::Dunes: return unsigned(std::lround(m_settings.duneAge * SandDunes::kUsualGusts));
     default: return unsigned(m_settings.steps);
     }
@@ -106,7 +120,7 @@ unsigned Terrain::stepCount() const {
 unsigned Terrain::rainCount() const {
     if (sandy()) return 0;
     // The rivers have done most of the work already, and more rain would only fill their valleys.
-    const float part = m_settings.method == GeneratorSettings::Method::Rivers ? kRainAfterRivers : 1;
+    const float part = m_settings.method == GeneratorSettings::Method::Rivers ? kRainAfterRivers : m_settings.method == GeneratorSettings::Method::Colonization ? kRainOnBranches : 1;
     return unsigned(std::lround(m_settings.erosion * part * kRainPerSample * m_heights.size() / Erosion::kBatch));
 }
 
@@ -207,6 +221,7 @@ void Terrain::restart() {
     m_glaciers.reset();
     m_noise = nullptr;
     m_rivers.reset();
+    m_ridges.reset();
     m_dunes.reset();
     m_landmarks.reset();
 }

@@ -2,6 +2,7 @@
 #include "Erosion.h"
 #include "GlacialErosion.h"
 #include "Landmarks.h"
+#include "RidgeGrowth.h"
 #include "RiverErosion.h"
 #include "SandDunes.h"
 #include <functional>
@@ -12,7 +13,7 @@
 // What shapes a terrain. The defaults are the original demo's values. Height and spacing also
 // depend on the size of the terrain; see Terrain.
 struct GeneratorSettings {
-    enum class Method { Faults, Noise, Ridges, Rivers, Dunes };
+    enum class Method { Faults, Noise, Ridges, Rivers, Colonization, Dunes };
     Method method = Method::Faults;
     float height = 1;        // times the usual height for the size
     float border = 0.24f;    // width of the strip where the terrain comes down to its border, as a part of the shorter side
@@ -43,6 +44,14 @@ struct GeneratorSettings {
     float riverValleys = 1;  // times the usual
     float steepest = 44;     // degrees
     float riverAge = 1;      // times the usual
+
+    // For ridges that branch out by space colonization; see RidgeGrowth
+    float summits = 3;       // how many
+    float ridgeSpacing = 1;  // times the usual
+    float spurs = 3;         // how many times smaller ones follow
+    float cover = 0.85f;     // part of the land with mountains
+    float winding = 0.5f;
+    float ridgeSlope = 1;    // times the usual
 
     // For sand dunes, which get neither glaciers nor rain; see SandDunes
     float sand = 1;          // times the usual
@@ -152,6 +161,7 @@ private:
     std::function<void(float, std::vector<float>&)> m_noise;
     float m_noiseLow = 0, m_noiseHigh = 1;
     std::unique_ptr<RiverErosion> m_rivers;  // also when first needed
+    std::unique_ptr<RidgeGrowth> m_ridges;
     std::unique_ptr<SandDunes> m_dunes;
     std::unique_ptr<Landmarks> m_landmarks;
     std::vector<float> m_plain;  // from before them
