@@ -22,6 +22,8 @@ constexpr XrPosef kFloatingPose{{0, 0, 0, 1}, {0.0f, -0.45f, -1.2f}};
 // Actions take a deliberate gesture, so that typing or resting fingers don't set them off:
 // point at the target, pinch, and hold. Separate thresholds stop a loose pinch from flickering.
 constexpr float kPinchPress = 0.8f, kPinchRelease = 0.5f;
+constexpr float kPinchClosing = 0.25f;               // the hand starts to dip, so the aim from before counts
+constexpr XrDuration kMaxClosing = 500'000'000;      // or the fingers are just resting like that
 constexpr XrDuration kPinchHold = 500'000'000;       // nanoseconds, to place or regrow the terrain
 constexpr XrDuration kPanelHold = 100'000'000;       // to press a button, which takes aim already
 constexpr XrDuration kReselectHold = 2'000'000'000;  // keep holding, to choose another surface
@@ -423,9 +425,15 @@ void App::updateAims(XrTime displayTime) {
     for (Hand& hand : m_hands) {
         if (hand.pinching) {
             // The target is fixed, but sliders follow the hand. They stop when the fingers start to
-            // open, because that moves the hand too.
-            if (hand.aim.target != Target::Panel || hand.pinch < kPinchPress) continue;
+            // open, because that moves the hand too. A press counts where it was aimed.
+            if (hand.aim.target != Target::Panel || hand.pinch < kPinchPress || hand.held < kPanelHold) continue;
             const auto ray = aimRay(hand, displayTime);
+            if (ray && m_hud.moving()) {
+                m_hud.drag(ray->origin, ray->direction);
+                hand.aim.origin = ray->origin;
+                hand.aim.point = m_hud.grabbed();
+                continue;
+            }
             const auto point = ray ? m_hud.hit(ray->origin, ray->direction, true) : std::nullopt;
             if (!point) continue;
             hand.aim.origin = ray->origin;
@@ -433,7 +441,11 @@ void App::updateAims(XrTime displayTime) {
             hand.aim.point = m_hud.toWorld(*point);
             continue;
         }
-        hand.aim = busy || !headValid ? Aim{} : findTarget(hand, displayTime);
+        if (hand.pinch < kPinchClosing) hand.closing = 0;
+        else if (!hand.closing) hand.closing = displayTime;
+        const bool closing = m_terrain && hand.aim.target == Target::Panel && hand.closing && displayTime - hand.closing < kMaxClosing;
+        if (busy || !headValid) hand.aim = {};
+        else if (!closing) hand.aim = findTarget(hand, displayTime);
         if (hand.aim.target == Target::None) continue;
         const float cosine = dot(gaze, normalize(hand.aim.point - head.pose.position));
         const float angle = std::acos(std::clamp(cosine, -1.0f, 1.0f));

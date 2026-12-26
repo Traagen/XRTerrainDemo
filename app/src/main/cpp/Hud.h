@@ -28,8 +28,14 @@ public:
     void place(const XrPosef& pose, float scale);
     // Stands the panel to the right of the terrain as seen by the viewer, within easy reach of
     // their eyes. It follows when they walk around, but holds still while something points at it.
+    // Once it has been moved by its handle, it stays there instead, and only turns to them.
     void standBeside(XrVector3f eye, const XrPosef& base, float width, float depth, double time);
-    void leave() { m_placed = false; }
+    void leave() { m_placed = m_moving = false; m_own.reset(); }
+    // While its handle is held, the panel goes wherever this ray points. It comes closer or goes
+    // further away as the ray's origin does.
+    bool moving() const { return m_moving; }
+    void drag(XrVector3f origin, XrVector3f direction) { m_dragOrigin = origin; m_dragDirection = direction; m_dragged = true; }
+    XrVector3f grabbed() const { return toWorld(m_grab); }
 
     // Where a ray meets the panel, in the panel's own coordinates. While something holds on to the
     // panel, rays that miss it count as meeting its nearest edge.
@@ -72,6 +78,9 @@ private:
     int sliderAt(std::optional<XrVector2f> point) const;  // or -1
     bool overChooser(std::optional<XrVector2f> point) const { return point && m_chooser && std::abs(point->y - *m_chooser) <= 0.026f; }
     const Choice* choiceAt(std::optional<XrVector2f> point) const;
+    bool overHandle(std::optional<XrVector2f> point) const;
+    void face(XrVector3f eye, float amount);  // 1 turns it all the way
+    void move(XrVector3f eye, const XrPosef& base, float elapsed);
 
     std::vector<Text> m_texts;
     std::vector<Button> m_buttons;
@@ -85,8 +94,16 @@ private:
 
     bool m_placed = false, m_following = false;
     XrPosef m_pose{};
-    float m_scale = 1;
+    float m_scale = 1, m_yaw = 0, m_tilt = 0;
     double m_lastTime = 0;
+
+    bool m_movable = false, m_moving = false, m_turning = false;
+    std::optional<XrVector3f> m_own;  // where the user put its lower edge, seen from the terrain
+    XrVector2f m_grab{};              // the point of the panel that is held
+    bool m_dragged = false;           // there is a ray since it was grabbed
+    XrVector3f m_dragOrigin{}, m_dragDirection{};
+    XrVector3f m_grabOffset{};        // from the ray to that point, so that it doesn't jump at the start
+    float m_grabDistance = 0, m_grabReach = 0;  // from the ray's origin to that point and to the viewer, at the start
 
     std::optional<XrVector2f> m_pointer;
     bool m_pressed = false;

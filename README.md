@@ -66,7 +66,7 @@ The program ends up in `windows\build\TerrainDemo.exe`. Close it before you buil
 | G | Show or hide the generator settings |
 | L | Show or hide the landmark settings |
 | I | Show or hide the glacier settings |
-| P | Show the panel in the room, as on the headset |
+| P | Show the panel in the room, as on the headset. Drag the bar below it or its title to move it |
 | Home | Reset the view |
 
 ## Android XR
@@ -128,6 +128,9 @@ The app asks for two permissions:
 | Point at the terrain, then pinch and hold for half a second | Grow a new terrain |
 | Keep holding for two seconds | Remove the terrain and choose another surface |
 | Point at the panel and pinch | Press a button, or drag a slider |
+| Point at the bar below the panel or at its title, then pinch and drag | Move the panel. Stretch out your arm to push it away, or pull it in to bring it closer |
+
+The panel starts out to the right of the terrain and follows you. Once you have moved it, it stays there and only turns to face you, until you choose another surface.
 
 Only the hand that points closest to where you look is used, so the other one can rest.
 

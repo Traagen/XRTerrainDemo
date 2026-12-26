@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <numbers>
 #include <span>
 #include <utility>
 
@@ -10,12 +11,18 @@ namespace {
 constexpr float kMargin = 0.014f, kRow = 0.046f, kGap = 0.006f, kText = 0.0165f, kSmallText = 0.0125f, kTitle = 0.02f;
 constexpr float kInner = 0.312f;  // width inside the margins
 constexpr float kCorner = 0.007f;
+constexpr float kTop = kMargin + kTitle * 0.8f + 0.012f;  // the title and the space around it
+// The handle is a bar below the panel, and easier to hit than it looks. The title works too.
+constexpr float kHandleWidth = 0.14f, kHandleHeight = 0.012f, kHandleDown = 0.024f, kHandleRoom = kInner / 2, kHandleReach = 0.055f;
+constexpr float kNearest = 0.35f, kFurthest = 3;  // that it can be moved to, from the viewer
+constexpr float kMostTurned = 0.6f;  // radians away from the viewer, before it turns to them
 
 // Black is see-through on an additive display, so the panel can't be too dark.
 constexpr Color kBackground{0.012f, 0.035f, 0.075f, 0.92f};
 constexpr Color kButton{0.03f, 0.10f, 0.22f, 1}, kHover{0.05f, 0.24f, 0.52f, 1}, kPress{0.10f, 0.50f, 0.28f, 1};
 constexpr Color kTrack{0.018f, 0.055f, 0.12f, 1}, kFill{0.04f, 0.17f, 0.38f, 1}, kFillHover{0.06f, 0.27f, 0.58f, 1};
 constexpr Color kList{0.015f, 0.05f, 0.11f, 1};
+constexpr Color kHandle{0.30f, 0.42f, 0.58f, 1};
 constexpr Color kLight{0.9f, 0.95f, 1, 1}, kDim{0.38f, 0.5f, 0.66f, 1};
 
 constexpr float kMaxSide = 5.0f, kSideStep = 0.05f;
@@ -254,10 +261,54 @@ void Hud::place(const XrPosef& pose, float scale) {
     m_pose = pose;
     m_scale = scale;
     m_placed = true;
-    m_following = false;
+    m_following = m_movable = m_moving = false;
+}
+
+void Hud::face(XrVector3f eye, float amount) {
+    const XrVector3f toEye = eye - m_pose.position;
+    m_yaw += std::remainder(std::atan2(toEye.x, toEye.z) - m_yaw, 2 * std::numbers::pi_v<float>) * amount;
+    m_tilt += (-std::atan2(toEye.y, std::hypot(toEye.x, toEye.z)) - m_tilt) * amount;
+    const float yaw = m_yaw / 2, tilt = m_tilt / 2;
+    m_pose.orientation = {std::cos(yaw) * std::sin(tilt), std::sin(yaw) * std::cos(tilt), -std::sin(yaw) * std::sin(tilt), std::cos(yaw) * std::cos(tilt)};
+}
+
+void Hud::move(XrVector3f eye, const XrPosef& base, float elapsed) {
+    auto length = [](XrVector3f v) { return std::sqrt(dot(v, v)); };
+    if (!m_dragged) return;
+    const float reach = length(m_dragOrigin - eye);
+    if (m_grabDistance == 0) {
+        m_grabDistance = length(grabbed() - m_dragOrigin);
+        m_grabReach = reach;
+        m_grabOffset = grabbed() - (m_dragOrigin + m_dragDirection * m_grabDistance);
+    }
+    // An arm is short, so stretching it goes a longer way. A mouse has no reach.
+    const float stretch = m_grabReach > 0.1f ? reach / m_grabReach : 1;
+    XrVector3f target = m_dragOrigin + m_dragDirection * (m_grabDistance * stretch * stretch) + m_grabOffset;
+    const XrVector3f fromEye = target - eye;
+    const float distance = std::max(length(fromEye), 1e-3f);
+    target = eye + fromEye * (std::clamp(distance, kNearest, kFurthest) / distance);
+    // Smooths out the shaking of the hand.
+    const float amount = 1 - std::exp(-18 * elapsed);
+    const XrVector3f held = grabbed() + (target - grabbed()) * amount;
+    face(eye, amount);
+    m_pose.position = m_pose.position + held - grabbed();
+    m_own = transformPoint(rigidInverse(fromPose(base)), toWorld({0, -m_height / 2}));
 }
 
 void Hud::standBeside(XrVector3f eye, const XrPosef& base, float width, float depth, double time) {
+    const float elapsed = float(std::min(time - std::exchange(m_lastTime, time), 0.1));
+    m_movable = true;
+    if (m_placed && m_moving) return move(eye, base, elapsed);
+    if (m_placed && m_own) {
+        // Taller pages reach further up, so that they stay out of the terrain and the handle stays put.
+        m_pose.position = m_pose.position + transform(base, *m_own) - toWorld({0, -m_height / 2});
+        const XrVector3f front = transformDirection(fromPose(m_pose), {0, 0, 1});
+        const float turned = std::acos(std::clamp(dot(front, normalize(eye - m_pose.position)), -1.0f, 1.0f));
+        if (turned > kMostTurned) m_turning = true;
+        if (turned < 0.02f || m_pointer) m_turning = false;
+        if (m_turning) face(eye, 1 - std::exp(-5 * elapsed));
+        return;
+    }
     const XrVector3f offset = base.position - eye;
     const float distance = std::hypot(offset.x, offset.z);
     if (distance < 0.05f) return;  // straight above it, where right could be anywhere
@@ -269,7 +320,6 @@ void Hud::standBeside(XrVector3f eye, const XrPosef& base, float width, float de
     XrVector3f target = eye + ahead * std::min(distance, 1.1f) + side * std::min(reach + 0.25f, 0.6f);
     target.y = std::clamp(base.position.y + 0.3f, eye.y - 0.6f, std::max(eye.y - 0.1f, eye.y - 0.6f));
 
-    const double elapsed = std::exchange(m_lastTime, time);
     const XrVector3f away = target - m_pose.position;
     const float error = std::sqrt(dot(away, away));
     if (!m_placed) {
@@ -282,11 +332,9 @@ void Hud::standBeside(XrVector3f eye, const XrPosef& base, float width, float de
         if (error > 0.2f) m_following = true;
         if (error < 0.01f) m_following = false;
         if (!m_following) return;
-        m_pose.position = m_pose.position + away * (1 - std::exp(-5 * float(std::min(time - elapsed, 0.1))));
+        m_pose.position = m_pose.position + away * (1 - std::exp(-5 * elapsed));
     }
-    const XrVector3f toEye = eye - m_pose.position;
-    const float yaw = std::atan2(toEye.x, toEye.z) / 2, tilt = -std::atan2(toEye.y, std::hypot(toEye.x, toEye.z)) / 2;
-    m_pose.orientation = {std::cos(yaw) * std::sin(tilt), std::sin(yaw) * std::cos(tilt), -std::sin(yaw) * std::sin(tilt), std::cos(yaw) * std::cos(tilt)};
+    face(eye, 1);
     m_scale = 1;
 }
 
@@ -296,9 +344,18 @@ std::optional<XrVector2f> Hud::hit(XrVector3f origin, XrVector3f direction, bool
     const XrVector3f o = transformPoint(toPanel, origin), d = transformDirection(toPanel, direction);
     if (o.z <= 0 || d.z >= -1e-4f) return std::nullopt;  // only from the front
     const XrVector3f p = (o + d * (-o.z / d.z)) * (1 / m_scale);
+    const XrVector2f point{p.x, p.y};
+    if (overHandle(point)) return point;
     if (holding) return XrVector2f{std::clamp(p.x, -kWidth / 2, kWidth / 2), std::clamp(p.y, -m_height / 2, m_height / 2)};
     if (std::abs(p.x) > kWidth / 2 || std::abs(p.y) > m_height / 2) return std::nullopt;
-    return XrVector2f{p.x, p.y};
+    return point;
+}
+
+bool Hud::overHandle(std::optional<XrVector2f> point) const {
+    if (!point || !m_movable) return false;
+    const float below = -m_height / 2 - point->y;
+    return (below > 0 && below <= kHandleReach && std::abs(point->x) <= kHandleRoom) ||
+           (point->y <= m_height / 2 && point->y > m_height / 2 - kTop && std::abs(point->x) <= kWidth / 2);
 }
 
 const Hud::Button* Hud::buttonAt(std::optional<XrVector2f> point) const {
@@ -327,8 +384,16 @@ Hud::Action Hud::update(std::optional<XrVector2f> pointer, bool pressed) {
     const bool started = !std::exchange(m_pressed, pressed) && pressed;
     if (!pressed) {
         m_slider = -1;
+        m_moving = false;
         return std::exchange(m_slid, false) ? Action::Changed : Action::None;
     }
+    if (started && overHandle(pointer)) {
+        m_moving = true;
+        m_grab = *pointer;
+        m_grabDistance = 0;
+        m_dragged = false;
+    }
+    if (m_moving) return Action::None;
     if (started && m_choosing) {
         // Only the list can be used while it is open. Pressing anything else closes it.
         m_choosing = false;
@@ -357,6 +422,9 @@ void Hud::draw(OverlayRenderer& overlay) const {
     if (!m_placed) return;
     auto scaled = [&](XrVector2f p) { return XrVector2f{p.x * m_scale, p.y * m_scale}; };
     overlay.addPanel(m_pose, {0, 0}, kWidth * m_scale, m_height * m_scale, 0.012f * m_scale, kBackground);
+    if (m_movable)
+        overlay.addPanel(m_pose, scaled({0, -m_height / 2 - kHandleDown}), kHandleWidth * m_scale, kHandleHeight * m_scale, kHandleHeight / 2 * m_scale,
+                         m_moving ? kPress : overHandle(m_pointer) ? kLight : kHandle);
     const Button* under = m_choosing ? nullptr : buttonAt(m_pointer);
     for (const Button& b : m_buttons) {
         const Color color = &b != under ? kButton : m_pressed ? kPress : kHover;

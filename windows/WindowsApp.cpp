@@ -437,7 +437,9 @@ void WindowsApp::updateHud(double time) {
     m_hud.layout(model);
 
     const XrPosef camera = cameraPose();
+    const auto [origin, direction] = mouseRay();
     if (m_hudInRoom) {
+        m_hud.drag(origin, direction);
         m_hud.standBeside(camera.position, kTerrainPose, m_width, m_depth, time);
     } else {
         // Fixed to the top left of the window, at a constant size unless the window is too small.
@@ -449,7 +451,6 @@ void WindowsApp::updateHud(double time) {
                                            (float(m_extent.height) / 2 - margin - scale * m_hud.height() / 2) * pixel, -kHudDistance});
         m_hud.place(pose, std::max(scale, 1.0f) * pixel);
     }
-    const auto [origin, direction] = mouseRay();
     const bool usable = m_drag == Drag::Panel || (m_drag == Drag::None && m_mouseInside);
     act(m_hud.update(usable ? m_hud.hit(origin, direction, m_drag == Drag::Panel) : std::nullopt, m_drag == Drag::Panel));
 }

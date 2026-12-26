@@ -67,6 +67,7 @@ private:
         XrTime pinchStart = 0;
         XrDuration held = 0;
         float pinch = 0;         // how far the fingers are closed, from 0 to 1
+        XrTime closing = 0;      // since when they have been closing on the panel, or 0
     };
 
     void createInstance();
