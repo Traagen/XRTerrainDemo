@@ -145,7 +145,7 @@ To compare the two ways of hiding the terrain behind real objects, `& $adb shell
 | Pink filter | Noise | Higher values weaken short waves, for smoother hills |
 | Hill size | Noise | Size of the largest hills |
 | Wide valleys | Noise | Higher values widen the valleys and sharpen the peaks |
-| Edge slope | Both | How steeply the ground rises from the border |
+| Border width | Both | How wide the strip is where the ground comes down to the border. High ground needs more room than low ground, and gets it |
 | Erosion | Both | How much rain falls once the terrain has its shape, and after any glaciers |
 | Growth speed | Both | Steps for each frame |
 

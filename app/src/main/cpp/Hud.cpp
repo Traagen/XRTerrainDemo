@@ -26,7 +26,7 @@ struct Setting {
     float shown;  // multiplies the value on the panel
 };
 constexpr Setting kHeight{"Height", &GeneratorSettings::height, 0.1f, 4, 0.1f, "%.0f%%", 100};
-constexpr Setting kEdge{"Edge slope", &GeneratorSettings::edge, 1, 20, 1, "%.0f", 1};
+constexpr Setting kBorder{"Border width", &GeneratorSettings::border, 0.08f, 0.6f, 0.02f, "%.0f%%", 100};
 constexpr Setting kErosion{"Erosion", &GeneratorSettings::erosion, 0, 3, 0.1f, "%.0f%%", 100};
 constexpr Setting kSpeed{"Growth speed", &GeneratorSettings::speed, 1, 20, 1, "\u00d7%.0f", 1};
 constexpr Setting kFaultSettings[] = {
@@ -35,13 +35,13 @@ constexpr Setting kFaultSettings[] = {
     {"Fine detail", &GeneratorSettings::detail, 0.1f, 1, 0.05f, "%.0f%%", 100},
     {"Fault angle", &GeneratorSettings::spread, 0, 85, 5, "\u00b1%.0f\u00b0", 1},
     {"Smoothing", &GeneratorSettings::smoothing, 0, 0.6f, 0.02f, "%.0f%%", 100},
-    kEdge, kErosion, kSpeed,
+    kBorder, kErosion, kSpeed,
 };
 constexpr Setting kNoiseSettings[] = {
     {"Pink filter", &GeneratorSettings::slope, 0.5f, 3, 0.1f, "%.1f", 1},
     {"Hill size", &GeneratorSettings::features, 0.1f, 2, 0.1f, "%.0f%%", 100},
     {"Wide valleys", &GeneratorSettings::valleys, 0.4f, 4, 0.2f, "%.1f", 1},
-    kEdge, kErosion, kSpeed,
+    kBorder, kErosion, kSpeed,
 };
 
 constexpr Setting kGlacierSettings[] = {

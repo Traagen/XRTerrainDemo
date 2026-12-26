@@ -12,7 +12,7 @@ struct GeneratorSettings {
     enum class Method { Faults, Noise };
     Method method = Method::Faults;
     float height = 1;        // times the usual height for the size
-    float edge = 4;          // how steeply the terrain rises from its border
+    float border = 0.24f;    // width of the strip where the terrain comes down to its border, as a part of the shorter side
     float speed = 1;         // steps for each frame, if there is time
     float erosion = 1;       // how much rain falls once the terrain has its shape
 
@@ -96,7 +96,8 @@ private:
     bool changesGlaciers(const GeneratorSettings& settings) const;
     void addFaults();
     void evaluateNoise();
-    float edgeFalloff(unsigned x, unsigned y) const;
+    void shapeBorder();
+    void makeUnevenness();
     void buildFaultTree();
     void iterateFaultFormation(float amplitude);
     void smooth(float filter);
@@ -104,7 +105,9 @@ private:
     float m_width, m_depth, m_sizeScale;
     unsigned m_columns, m_rows;
     GeneratorSettings m_settings;
-    std::vector<float> m_heights;
+    std::vector<float> m_grown;    // as the generators make it, without coming down to the border
+    std::vector<float> m_heights;  // with everything applied
+    std::vector<float> m_uneven, m_broad, m_line;  // for shapeBorder: a pattern from about -1 to 1, broad heights, and one row or column
     std::vector<Fault> m_faults;  // complete binary tree: the children of i are 2i+1 (left) and 2i+2 (right)
     // Made when first needed. The full noise is between these two values.
     std::unique_ptr<SpectralNoise> m_noise;

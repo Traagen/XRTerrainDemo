@@ -14,6 +14,7 @@ constexpr float kMaxSpacing = 0.01f, kSamplesAcross = 150, kSmallGrid = 40'000;
 constexpr float kUsualPeak = 0.3f;     // metres, for a side of kUsualSide
 constexpr unsigned kNoiseSteps = 240;  // only for the animation, because the noise has no steps of its own
 constexpr float kRainPerSample = 0.7f;  // drops, for the usual erosion
+constexpr float kBroadReach = 0.08f;    // parts of the shorter side that the ground is averaged over to tell high from low
 constexpr float kFrameBudget = 0.004f;  // seconds for extra steps
 
 float spacing(float width, float depth) {
@@ -38,7 +39,9 @@ Terrain::Terrain(float widthMetres, float depthMetres, const GeneratorSettings& 
     : m_width(widthMetres), m_depth(depthMetres), m_sizeScale(std::min(widthMetres, depthMetres) / kUsualSide),
       m_columns(unsigned(std::lround(widthMetres / spacing(widthMetres, depthMetres))) + 1),
       m_rows(unsigned(std::lround(depthMetres / spacing(widthMetres, depthMetres))) + 1),
-      m_settings(settings), m_heights(size_t(m_columns) * m_rows, 0.0f), m_seed(seed) {}
+      m_settings(settings), m_grown(size_t(m_columns) * m_rows, 0.0f), m_heights(m_grown), m_seed(seed) {
+    makeUnevenness();
+}
 
 bool Terrain::update() {
     m_changed = growing();
@@ -59,6 +62,7 @@ bool Terrain::update() {
         if (m_iteration >= stepCount()) break;
         addFaults();
     }
+    shapeBorder();
     return true;
 }
 
@@ -119,10 +123,12 @@ void Terrain::addFaults() {
 
 void Terrain::reset() {
     m_seed = std::random_device{}();
+    makeUnevenness();
     restart();
 }
 
 void Terrain::restart() {
+    std::fill(m_grown.begin(), m_grown.end(), 0.0f);
     std::fill(m_heights.begin(), m_heights.end(), 0.0f);
     m_iteration = 0;
     m_erosion.reset();
@@ -134,28 +140,75 @@ void Terrain::restart() {
 void Terrain::evaluateNoise() {
     if (!m_noise) {
         m_noise = std::make_unique<SpectralNoise>(m_columns, m_rows, m_width, m_depth, m_settings.slope, m_settings.features, m_seed);
-        m_noise->evaluate(1, m_heights);
-        const auto [low, high] = std::minmax_element(m_heights.begin(), m_heights.end());
+        m_noise->evaluate(1, m_grown);
+        const auto [low, high] = std::minmax_element(m_grown.begin(), m_grown.end());
         m_noiseLow = *low;
         m_noiseHigh = *high;
     }
     const float progress = float(m_iteration) / kNoiseSteps;
-    m_noise->evaluate(progress, m_heights);
+    m_noise->evaluate(progress, m_grown);
     // Rises from the ground at first, because the noise starts out flat but halfway up.
     const float peak = kUsualPeak * m_sizeScale * m_settings.height * std::min(progress * 3, 1.0f);
-    for (unsigned y = 0; y < m_rows; ++y)
-        for (unsigned x = 0; x < m_columns; ++x) {
-            float& height = m_heights[size_t(y) * m_columns + x];
-            const bool border = x == 0 || y == 0 || x + 1 == m_columns || y + 1 == m_rows;
-            const float level = std::clamp((height - m_noiseLow) / (m_noiseHigh - m_noiseLow), 0.0f, 1.0f);
-            height = border ? 0 : peak * std::pow(level, m_settings.valleys) * edgeFalloff(x, y);
+    for (float& height : m_grown) height = peak * std::pow(std::clamp((height - m_noiseLow) / (m_noiseHigh - m_noiseLow), 0.0f, 1.0f), m_settings.valleys);
+    shapeBorder();
+}
+
+// Brings the ground down to 0 at the border. High ground starts further in, so that it doesn't end in a wall, while
+// low ground stays as it is until close to the border. The strip isn't equally wide everywhere, which hides its shape.
+void Terrain::shapeBorder() {
+    const unsigned w = m_columns, h = m_rows;
+    const float side = float(std::min(w, h) - 1);
+    // The heights without their details: averages over a square, twice.
+    m_broad = m_grown;
+    const int reach = std::max(int(side * kBroadReach), 1);
+    auto average = [&](size_t start, size_t step, int count) {
+        m_line.resize(count);
+        for (int i = 0; i < count; ++i) m_line[i] = m_broad[start + i * step];
+        auto at = [&](int i) { return m_line[std::clamp(i, 0, count - 1)]; };
+        float sum = 0;
+        for (int i = -reach; i <= reach; ++i) sum += at(i);
+        for (int i = 0; i < count; ++i) {
+            m_broad[start + i * step] = sum / (2 * reach + 1);
+            sum += at(i + reach + 1) - at(i - reach);
+        }
+    };
+    for (int pass = 0; pass < 2; ++pass) {
+        for (unsigned y = 0; y < h; ++y) average(size_t(y) * w, 1, int(w));
+        for (unsigned x = 0; x < w; ++x) average(x, w, int(h));
+    }
+    auto smooth = [](float t) { t = std::min(t, 1.0f); return t * t * (3 - 2 * t); };
+    const float high = kUsualPeak * m_sizeScale * m_settings.height * 0.65f;
+    for (unsigned y = 0; y < h; ++y)
+        for (unsigned x = 0; x < w; ++x) {
+            const size_t i = size_t(y) * w + x;
+            const float part = m_settings.border * (0.35f + std::clamp(m_broad[i] / high, 0.0f, 2.0f)) * (1 + 0.45f * m_uneven[i]);
+            // Never quite reaches the middle, which keeps its height.
+            const float over = part * part * 4, width = side * part / std::sqrt(std::sqrt(1 + over * over));
+            // Each side on its own, so that corners don't lose more than they have to.
+            m_heights[i] = m_grown[i] * smooth(std::min(x, w - 1 - x) / width) * smooth(std::min(y, h - 1 - y) / width);
         }
 }
 
-// 0 at the border, rising to 1 in the middle.
-float Terrain::edgeFalloff(unsigned x, unsigned y) const {
-    const float w2 = m_columns / 2.0f, h2 = m_rows / 2.0f;
-    return std::min((1 - std::abs(w2 - x) / w2) * (1 - std::abs(h2 - y) / h2) * m_settings.edge, 1.0f);
+// Smooth random bumps of three sizes.
+void Terrain::makeUnevenness() {
+    std::seed_seq seed{m_seed, 0xb04de4u};
+    std::mt19937 random(seed);
+    std::uniform_real_distribution<float> any(-0.8f, 0.8f);
+    m_uneven.assign(m_heights.size(), 0.0f);
+    auto smooth = [](float t) { return t * t * (3 - 2 * t); };
+    float strength = 1, cell = (std::min(m_columns, m_rows) - 1) * 0.3f;
+    for (int size = 0; size < 3; ++size, strength /= 2, cell /= 2) {
+        const unsigned across = unsigned(m_columns / cell) + 2, along = unsigned(m_rows / cell) + 2;
+        std::vector<float> corners(size_t(across) * along);
+        for (float& c : corners) c = any(random) * strength;
+        for (unsigned y = 0; y < m_rows; ++y)
+            for (unsigned x = 0; x < m_columns; ++x) {
+                const unsigned cx = unsigned(x / cell), cy = unsigned(y / cell);
+                const float fx = smooth(x / cell - cx), fy = smooth(y / cell - cy);
+                const float* c = &corners[size_t(cy) * across + cx];
+                m_uneven[size_t(y) * m_columns + x] += (c[0] * (1 - fx) + c[1] * fx) * (1 - fy) + (c[across] * (1 - fx) + c[across + 1] * fx) * fy;
+            }
+    }
 }
 
 // The whole process is proportional to the height, so scaling the result is the same as growing again.
@@ -164,6 +217,7 @@ bool Terrain::needsRestart(const GeneratorSettings& settings) const {
     before.height = settings.height;
     before.speed = settings.speed;
     before.erosion = settings.erosion;
+    before.border = settings.border;
     before.glaciers = settings.glaciers;
     before.keepIce = settings.keepIce;
     before.snowLine = settings.snowLine;
@@ -206,19 +260,21 @@ bool Terrain::apply(const GeneratorSettings& settings) {
         m_settings = settings;
         return finishNoise();
     }
-    const bool refreezes = changesGlaciers(settings);
+    const bool refreezes = changesGlaciers(settings), reshapes = settings.border != m_settings.border;
     m_settings = settings;
     if (!restarts) {
-        // More rain can simply follow, but it can't be taken back, nor can glaciers or faults be added after it.
-        if (refreezes || m_iteration < stepCount()) undoErosion();
+        // More rain can simply follow, but it can't be taken back, nor can anything that comes before it change.
+        if (refreezes || reshapes || m_iteration < stepCount()) undoErosion();
         else if (m_rain > rainCount()) undoRain();
         if (scale != 1) {
+            for (float& h : m_grown) h *= scale;
             for (float& h : m_heights) h *= scale;
             for (float& h : m_uneroded) h *= scale;
             for (float& h : m_unfrozen) h *= scale;
             if (m_erosion) m_erosion->rescale(scale);
             if (m_glaciers) m_glaciers->rescale(scale);
         }
+        if (reshapes) shapeBorder();
     } else {
         restart();
     }
@@ -291,9 +347,8 @@ void Terrain::iterateFaultFormation(float amplitude) {
     buildFaultTree();
     const int levels = int(m_settings.levels);
 
-    // The edges stay at zero so that the terrain meets the surface it sits on.
-    for (unsigned y = 1; y + 1 < m_rows; ++y)
-        for (unsigned x = 1; x + 1 < m_columns; ++x) {
+    for (unsigned y = 0; y < m_rows; ++y)
+        for (unsigned x = 0; x < m_columns; ++x) {
             size_t node = 0;
             float amp = amplitude, h = 0;
             for (int d = 0; d < levels; ++d, amp *= m_settings.detail) {
@@ -302,19 +357,19 @@ void Terrain::iterateFaultFormation(float amplitude) {
                 h += right ? amp : -amp;
                 node = 2 * node + (right ? 2 : 1);
             }
-            float& height = m_heights[size_t(y) * m_columns + x];
-            height = std::max(0.0f, height + h * edgeFalloff(x, y));
+            float& height = m_grown[size_t(y) * m_columns + x];
+            height = std::max(0.0f, height + h);
         }
 }
 
 // Erosion: a low-pass filter run in both directions along every row, then every column.
 void Terrain::smooth(float filter) {
     auto pass = [&](size_t start, ptrdiff_t step, unsigned count) {
-        float prev = m_heights[start];
+        float prev = m_grown[start];
         size_t at = start;
         for (unsigned i = 0; i < count; ++i) {
             at += step;
-            prev = m_heights[at] = filter * prev + (1 - filter) * m_heights[at];
+            prev = m_grown[at] = filter * prev + (1 - filter) * m_grown[at];
         }
     };
     const ptrdiff_t w = m_columns;
