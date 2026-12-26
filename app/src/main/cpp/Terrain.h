@@ -1,6 +1,7 @@
 #pragma once
 #include "Erosion.h"
 #include "GlacialErosion.h"
+#include "RiverErosion.h"
 #include "SpectralNoise.h"
 #include <memory>
 #include <random>
@@ -9,7 +10,7 @@
 // What shapes a terrain. The defaults are the original demo's values. Height and spacing also
 // depend on the size of the terrain; see Terrain.
 struct GeneratorSettings {
-    enum class Method { Faults, Noise };
+    enum class Method { Faults, Noise, Rivers };
     Method method = Method::Faults;
     float height = 1;        // times the usual height for the size
     float border = 0.24f;    // width of the strip where the terrain comes down to its border, as a part of the shorter side
@@ -28,6 +29,13 @@ struct GeneratorSettings {
     float features = 1;      // size of the largest hills, compared to the shorter side
     float valleys = 1.6f;    // above 1 widens the valleys and sharpens the peaks
 
+    // For mountains that rise while rivers cut into them; see RiverErosion
+    float uplift = 1, rivers = 1;  // times the usual
+    float hardness = 0.5f;
+    float riverValleys = 1;  // times the usual
+    float steepest = 44;     // degrees
+    float riverAge = 1;      // times the usual
+
     // For an ice age before the rain; see GlacialErosion
     bool glaciers = false;
     bool keepIce = false;    // stop when the ice is at its largest
@@ -38,7 +46,7 @@ struct GeneratorSettings {
     bool operator==(const GeneratorSettings&) const = default;
 };
 
-// Heightmap grown over many frames, by fault formation or from filtered noise, and then eroded
+// Heightmap grown over many frames, by one of several generators, and then eroded
 // by glaciers, if wanted, and by rain. Heights and extents
 // are in metres. The faults are ported from Terrain.cpp in HoloLensTerrainGenDemo.
 class Terrain {
@@ -49,7 +57,7 @@ public:
 
     // Runs the next steps. Returns false once the terrain is finished.
     bool update();
-    // Whether the last update changed the heights. It may have to wait for the glaciers.
+    // Whether the last update changed the heights. It may have to wait for the rivers or the glaciers.
     bool changed() const { return m_changed; }
     // Flattens the terrain so that it grows again, with a different shape.
     void reset();
@@ -59,7 +67,7 @@ public:
     bool apply(const GeneratorSettings& settings);
     // Whether applying these keeps the terrain visible, so that it can follow a slider.
     bool appliesAtOnce(const GeneratorSettings& settings) const;
-    // Completes noise without growing it, except for the glaciers and the rain. Faults take too long for that. Returns whether it is still growing.
+    // Completes noise without growing it, except for the glaciers and the rain. The other generators take too long for that. Returns whether it is still growing.
     bool finishNoise();
 
     float width() const { return m_width; }
@@ -112,6 +120,7 @@ private:
     // Made when first needed. The full noise is between these two values.
     std::unique_ptr<SpectralNoise> m_noise;
     float m_noiseLow = 0, m_noiseHigh = 1;
+    std::unique_ptr<RiverErosion> m_rivers;  // also when first needed
     // Their results are proportional to the height too. The heights from before each are kept, to start again from.
     std::unique_ptr<GlacialErosion> m_glaciers;
     std::vector<float> m_unfrozen;

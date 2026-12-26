@@ -1,4 +1,5 @@
 #include "Terrain.h"
+#include "SmoothNoise.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -14,6 +15,7 @@ constexpr float kMaxSpacing = 0.01f, kSamplesAcross = 150, kSmallGrid = 40'000;
 constexpr float kUsualPeak = 0.3f;     // metres, for a side of kUsualSide
 constexpr unsigned kNoiseSteps = 240;  // only for the animation, because the noise has no steps of its own
 constexpr float kRainPerSample = 0.7f;  // drops, for the usual erosion
+constexpr float kRainAfterRivers = 0.3f;  // part of the usual
 constexpr float kBroadReach = 0.08f;    // parts of the shorter side that the ground is averaged over to tell high from low
 constexpr float kFrameBudget = 0.004f;  // seconds for extra steps
 
@@ -56,6 +58,17 @@ bool Terrain::update() {
         evaluateNoise();
         return true;
     }
+    if (m_settings.method == GeneratorSettings::Method::Rivers) {
+        const float unit = kUsualPeak * m_sizeScale;
+        if (!m_rivers) {
+            const RiverErosion::Settings settings{m_settings.uplift, m_settings.rivers, m_settings.hardness, m_settings.riverValleys, m_settings.steepest};
+            m_rivers = std::make_unique<RiverErosion>(m_columns, m_rows, m_width, m_depth, unit, settings, m_seed);
+        }
+        m_changed = m_rivers->update(m_grown, unit * m_settings.height, stepCount(), unsigned(m_settings.speed));
+        m_iteration = m_rivers->steps();
+        if (m_changed) shapeBorder();
+        return true;
+    }
     const auto start = std::chrono::steady_clock::now();
     for (int i = 0; i < int(m_settings.speed); ++i) {
         if (i > 0 && std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count() > kFrameBudget) break;
@@ -67,11 +80,17 @@ bool Terrain::update() {
 }
 
 unsigned Terrain::stepCount() const {
-    return m_settings.method == GeneratorSettings::Method::Noise ? kNoiseSteps : unsigned(m_settings.steps);
+    switch (m_settings.method) {
+    case GeneratorSettings::Method::Noise: return kNoiseSteps;
+    case GeneratorSettings::Method::Rivers: return unsigned(std::lround(m_settings.riverAge * RiverErosion::kUsualSteps));
+    default: return unsigned(m_settings.steps);
+    }
 }
 
 unsigned Terrain::rainCount() const {
-    return unsigned(std::lround(m_settings.erosion * kRainPerSample * m_heights.size() / Erosion::kBatch));
+    // The rivers have done most of the work already, and more rain would only fill their valleys.
+    const float part = m_settings.method == GeneratorSettings::Method::Rivers ? kRainAfterRivers : 1;
+    return unsigned(std::lround(m_settings.erosion * part * kRainPerSample * m_heights.size() / Erosion::kBatch));
 }
 
 void Terrain::freeze() {
@@ -135,6 +154,7 @@ void Terrain::restart() {
     m_rain = 0;
     m_glaciers.reset();
     m_noise.reset();
+    m_rivers.reset();
 }
 
 void Terrain::evaluateNoise() {
@@ -193,22 +213,9 @@ void Terrain::shapeBorder() {
 void Terrain::makeUnevenness() {
     std::seed_seq seed{m_seed, 0xb04de4u};
     std::mt19937 random(seed);
-    std::uniform_real_distribution<float> any(-0.8f, 0.8f);
     m_uneven.assign(m_heights.size(), 0.0f);
-    auto smooth = [](float t) { return t * t * (3 - 2 * t); };
-    float strength = 1, cell = (std::min(m_columns, m_rows) - 1) * 0.3f;
-    for (int size = 0; size < 3; ++size, strength /= 2, cell /= 2) {
-        const unsigned across = unsigned(m_columns / cell) + 2, along = unsigned(m_rows / cell) + 2;
-        std::vector<float> corners(size_t(across) * along);
-        for (float& c : corners) c = any(random) * strength;
-        for (unsigned y = 0; y < m_rows; ++y)
-            for (unsigned x = 0; x < m_columns; ++x) {
-                const unsigned cx = unsigned(x / cell), cy = unsigned(y / cell);
-                const float fx = smooth(x / cell - cx), fy = smooth(y / cell - cy);
-                const float* c = &corners[size_t(cy) * across + cx];
-                m_uneven[size_t(y) * m_columns + x] += (c[0] * (1 - fx) + c[1] * fx) * (1 - fy) + (c[across] * (1 - fx) + c[across + 1] * fx) * fy;
-            }
-    }
+    float strength = 0.8f, cell = (std::min(m_columns, m_rows) - 1) * 0.3f;
+    for (int size = 0; size < 3; ++size, strength /= 2, cell /= 2) addBumps(m_uneven, m_columns, m_rows, cell, strength, random);
 }
 
 // The whole process is proportional to the height, so scaling the result is the same as growing again.
@@ -229,6 +236,7 @@ bool Terrain::needsRestart(const GeneratorSettings& settings) const {
     before.outwash = settings.outwash;
     // Fewer or more steps only matter from here on, unless there are already too many.
     if (m_iteration <= unsigned(settings.steps)) before.steps = settings.steps;
+    if (!m_rivers || m_rivers->startedSteps() <= unsigned(std::lround(settings.riverAge * RiverErosion::kUsualSteps))) before.riverAge = settings.riverAge;
     return !(before == settings);
 }
 
@@ -284,6 +292,11 @@ bool Terrain::apply(const GeneratorSettings& settings) {
 void Terrain::describeGround(std::vector<uint32_t>& texels) const {
     if (m_erosion) m_erosion->describe(texels);
     else texels.assign(m_heights.size(), 0);
+    if (m_rivers)
+        for (size_t i = 0; i < texels.size(); ++i) {
+            const uint32_t water = uint32_t(m_rivers->water()[i] * 200);
+            texels[i] = (texels[i] & 0xff00ffff) | std::max(water, texels[i] >> 16 & 0xff) << 16;
+        }
 }
 
 void Terrain::describeIce(std::vector<uint32_t>& texels) const {

@@ -29,7 +29,7 @@ add_custom_target(vulkan_lib DEPENDS ${VULKAN_LIB})
 
 add_executable(TerrainDemo WIN32
     main.cpp WindowsApp.cpp ${SPV_FILES}
-    ${SHARED}/Erosion.cpp ${SHARED}/GlacialErosion.cpp ${SHARED}/Hud.cpp ${SHARED}/IceFlow.cpp ${SHARED}/OverlayRenderer.cpp ${SHARED}/SpectralNoise.cpp ${SHARED}/Surface.cpp ${SHARED}/Terrain.cpp
+    ${SHARED}/Erosion.cpp ${SHARED}/GlacialErosion.cpp ${SHARED}/Hud.cpp ${SHARED}/IceFlow.cpp ${SHARED}/OverlayRenderer.cpp ${SHARED}/RiverErosion.cpp ${SHARED}/SmoothNoise.cpp ${SHARED}/SpectralNoise.cpp ${SHARED}/Surface.cpp ${SHARED}/Terrain.cpp
     ${SHARED}/TerrainLighting.cpp ${SHARED}/TerrainRenderer.cpp ${SHARED}/VulkanContext.cpp)
 add_dependencies(TerrainDemo vulkan_lib)
 target_include_directories(TerrainDemo PRIVATE ${SHARED} ${SPV_DIR})

@@ -13,7 +13,10 @@ This is a port of the DirectX version of [HoloLensTerrainGenDemo](https://github
 
 ## Features
 
-- Two terrain generators: **fault formation**, from the original demo, and **filtered noise**, which shapes white noise with a pink noise filter through a 2D FFT.
+- Several terrain generators:
+  - **Faults**, from the original demo, which adds up many random fault lines.
+  - **Noise**, which shapes white noise with a pink noise filter through a 2D FFT.
+  - **Uplift and rivers**, where mountains rise while rivers cut branching valleys into them.
 - Optional **ice ages**: glaciers grow, flow downhill, carve out hollows and wide valleys, pile up moraines, and melt again. Their meltwater spreads gravel over the valleys below. The ice moves by [iSOSIA](https://doi.org/10.1029/2010JF001900), a model from glacier research.
 - Erosion by simulated raindrops, which carve gullies and fill hollows.
 - Photoscanned grass, soil, rock, scree, snow and ice, placed by height, slope and what the erosion did.
@@ -147,15 +150,21 @@ Choose a generator from the list at the top of the **Generator** page. Each has 
 | Pink filter | Noise | Higher values weaken short waves, for smoother hills |
 | Hill size | Noise | Size of the largest hills |
 | Wide valleys | Noise | Higher values widen the valleys and sharpen the peaks |
-| Border width | Both | How wide the strip is where the ground comes down to the border. High ground needs more room than low ground, and gets it |
-| Erosion | Both | How much rain falls once the terrain has its shape, and after any glaciers |
-| Growth speed | Both | Steps for each frame |
+| Uplift | Rivers | How fast the mountains rise. Slopes that get too steep slide, which limits their height |
+| River strength | Rivers | How fast rivers cut down. Strong rivers leave lower, smoother land |
+| Valley width | Rivers | How far large rivers wear away their banks |
+| Uneven rock | Rivers | How much harder some of the rock is, which rivers take longer to cut |
+| Steepest slope | Rivers | How steep slopes can get before they slide |
+| Age | Rivers | How long the mountains rise. Young ones still have uncut plateaus |
+| Border width | All | How wide the strip is where the ground comes down to the border. High ground needs more room than low ground, and gets it |
+| Erosion | All | How much rain falls once the terrain has its shape, and after any glaciers. Terrains with rivers get less of it, because they are eroded already |
+| Growth speed | All | Steps for each frame |
 
-Fault settings that need the terrain to grow again take effect when you let go of the slider. The others change it as you drag.
+Settings that need the terrain to grow again take effect when you let go of the slider, such as most of those for faults and rivers. The others change it as you drag.
 
 ## Glacier settings
 
-Glaciers are off at first. Turn them on from the **Glaciers** page of the panel. The ice age starts once the terrain has its shape, and usually takes a few seconds on a PC. It works on any terrain, from either generator.
+Glaciers are off at first. Turn them on from the **Glaciers** page of the panel. The ice age starts once the terrain has its shape, and usually takes a few seconds on a PC. It works on any terrain, from any generator.
 
 | Setting | What it does |
 |---|---|
@@ -181,7 +190,7 @@ The model treats the terrain as a mountain range 15 km across. Real ice ages tak
 | `windows` | The Windows app, its build files and its materials (BC7) |
 | `tools/pack_materials.py` | Makes the material files from the original scans |
 
-The terrain is in `Terrain`, `SpectralNoise`, `GlacialErosion`, `IceFlow`, `Erosion` and `TerrainLighting`, its drawing in `TerrainRenderer`, and the control panel in `Hud`.
+The terrain is in `Terrain`, `SpectralNoise`, `RiverErosion`, `GlacialErosion`, `IceFlow`, `Erosion` and `TerrainLighting`, its drawing in `TerrainRenderer`, and the control panel in `Hud`.
 
 You only need `tools/pack_materials.py` to change the materials. The start of the script explains how to use it.
 
@@ -189,6 +198,7 @@ You only need `tools/pack_materials.py` to change the materials. The start of th
 
 - Terrain materials from [Poly Haven](https://polyhaven.com) (CC0): Rocky Terrain 02, Aerial Ground Rock, Rock Face 03, Gray Rocks and Snow 02
 - Glaciers based on iSOSIA, from [spm](https://github.com/annvrowan/isosia.py) by David L. Egholm, Ann V. Rowan and contributors (MIT), and described in Egholm et al. (2011), [Modeling the flow of glaciers in steep terrains](https://doi.org/10.1029/2010JF001900)
+- River erosion after Braun and Willett (2013), [A very efficient O(n), implicit and parallel method to solve the stream power equation](https://doi.org/10.1016/j.geomorph.2012.10.008)
 - [PocketFFT](https://github.com/mreineck/pocketfft) (BSD 3-Clause)
 - [stb_truetype](https://github.com/nothings/stb) (public domain or MIT)
 - [Roboto](https://github.com/googlefonts/roboto) font

@@ -46,11 +46,22 @@ constexpr Setting kNoiseSettings[] = {
     kBorder, kErosion, kSpeed,
 };
 
+constexpr Setting kRiverSettings[] = {
+    {"Uplift", &GeneratorSettings::uplift, 0.2f, 3, 0.1f, "%.0f%%", 100},
+    {"River strength", &GeneratorSettings::rivers, 0.2f, 3, 0.1f, "%.0f%%", 100},
+    {"Valley width", &GeneratorSettings::riverValleys, 0, 3, 0.1f, "%.0f%%", 100},
+    {"Uneven rock", &GeneratorSettings::hardness, 0, 1, 0.05f, "%.0f%%", 100},
+    {"Steepest slope", &GeneratorSettings::steepest, 15, 60, 1, "%.0f\u00b0", 1},
+    {"Age", &GeneratorSettings::riverAge, 0.1f, 3, 0.1f, "%.0f%%", 100},
+    kBorder, kErosion, kSpeed,
+};
+
 using Method = GeneratorSettings::Method;
 struct Generator { Method method; const char* name; std::span<const Setting> settings; };
 constexpr Generator kGenerators[] = {
     {Method::Faults, "Faults", kFaultSettings},
     {Method::Noise, "Noise (FFT)", kNoiseSettings},
+    {Method::Rivers, "Uplift and rivers", kRiverSettings},
 };
 
 constexpr Setting kGlacierSettings[] = {
