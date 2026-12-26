@@ -10,8 +10,9 @@ constexpr float kAmplitude = 0.005f;  // metres that the largest faults move the
 // are scaled to match: their height with their shorter side, and their samples to a similar number.
 constexpr float kUsualSide = 1.75f;
 constexpr float kMaxSpacing = 0.01f, kSamplesAcross = 150, kSmallGrid = 40'000;
-constexpr float kNoisePeak = 0.3f;     // metres, for a side of kUsualSide
+constexpr float kUsualPeak = 0.3f;     // metres, for a side of kUsualSide
 constexpr unsigned kNoiseSteps = 240;  // only for the animation, because the noise has no steps of its own
+constexpr float kRainPerSample = 0.7f;  // drops, for the usual erosion
 constexpr float kFrameBudget = 0.004f;  // seconds for extra steps
 
 float spacing(float width, float depth) {
@@ -39,7 +40,11 @@ Terrain::Terrain(float widthMetres, float depthMetres, const GeneratorSettings& 
       m_settings(settings), m_heights(size_t(m_columns) * m_rows, 0.0f), m_seed(seed) {}
 
 bool Terrain::update() {
-    if (m_iteration >= stepCount()) return false;
+    if (!growing()) return false;
+    if (m_iteration >= stepCount()) {
+        erode();
+        return true;
+    }
     if (m_settings.method == GeneratorSettings::Method::Noise) {
         m_iteration = std::min(m_iteration + unsigned(m_settings.speed), stepCount());
         evaluateNoise();
@@ -56,6 +61,26 @@ bool Terrain::update() {
 
 unsigned Terrain::stepCount() const {
     return m_settings.method == GeneratorSettings::Method::Noise ? kNoiseSteps : unsigned(m_settings.steps);
+}
+
+unsigned Terrain::rainCount() const {
+    return unsigned(std::lround(m_settings.erosion * kRainPerSample * m_heights.size() / Erosion::kBatch));
+}
+
+void Terrain::erode() {
+    if (!m_erosion) {
+        m_uneroded = m_heights;
+        m_erosion = std::make_unique<Erosion>(m_columns, m_rows, kUsualPeak * m_sizeScale * m_settings.height, m_seed);
+    }
+    const auto start = std::chrono::steady_clock::now();
+    do m_erosion->run(m_heights, m_rain++);
+    while (m_rain < rainCount() && std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count() < kFrameBudget);
+}
+
+void Terrain::undoErosion() {
+    if (m_erosion) m_heights = m_uneroded;
+    m_erosion.reset();
+    m_rain = 0;
 }
 
 void Terrain::addFaults() {
@@ -75,6 +100,8 @@ void Terrain::reset() {
 void Terrain::restart() {
     std::fill(m_heights.begin(), m_heights.end(), 0.0f);
     m_iteration = 0;
+    m_erosion.reset();
+    m_rain = 0;
     m_noise.reset();
 }
 
@@ -89,7 +116,7 @@ void Terrain::evaluateNoise() {
     const float progress = float(m_iteration) / kNoiseSteps;
     m_noise->evaluate(progress, m_heights);
     // Rises from the ground at first, because the noise starts out flat but halfway up.
-    const float peak = kNoisePeak * m_sizeScale * m_settings.height * std::min(progress * 3, 1.0f);
+    const float peak = kUsualPeak * m_sizeScale * m_settings.height * std::min(progress * 3, 1.0f);
     for (unsigned y = 0; y < m_rows; ++y)
         for (unsigned x = 0; x < m_columns; ++x) {
             float& height = m_heights[size_t(y) * m_columns + x];
@@ -110,6 +137,7 @@ bool Terrain::needsRestart(const GeneratorSettings& settings) const {
     GeneratorSettings before = m_settings;
     before.height = settings.height;
     before.speed = settings.speed;
+    before.erosion = settings.erosion;
     // Fewer or more steps only matter from here on, unless there are already too many.
     if (m_iteration <= unsigned(settings.steps)) before.steps = settings.steps;
     return !(before == settings);
@@ -121,10 +149,11 @@ bool Terrain::appliesAtOnce(const GeneratorSettings& settings) const {
 
 bool Terrain::finishNoise() {
     if (m_settings.method == GeneratorSettings::Method::Noise) {
+        undoErosion();
         m_iteration = kNoiseSteps;
         evaluateNoise();
     }
-    return m_iteration < stepCount();
+    return growing();
 }
 
 bool Terrain::apply(const GeneratorSettings& settings) {
@@ -137,11 +166,17 @@ bool Terrain::apply(const GeneratorSettings& settings) {
     }
     m_settings = settings;
     if (!restarts) {
-        for (float& h : m_heights) h *= scale;
+        // More rain can simply follow, but it can't be taken back, nor can faults be added after it.
+        if (m_rain > rainCount() || m_iteration < stepCount()) undoErosion();
+        if (scale != 1) {
+            for (float& h : m_heights) h *= scale;
+            for (float& h : m_uneroded) h *= scale;
+            if (m_erosion) m_erosion = std::make_unique<Erosion>(m_columns, m_rows, kUsualPeak * m_sizeScale * settings.height, m_seed);
+        }
     } else {
         restart();
     }
-    return m_iteration < stepCount();
+    return growing();
 }
 
 float Terrain::maxHeight() const { return *std::max_element(m_heights.begin(), m_heights.end()); }

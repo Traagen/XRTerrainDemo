@@ -1,4 +1,5 @@
 #pragma once
+#include "Erosion.h"
 #include "SpectralNoise.h"
 #include <memory>
 #include <random>
@@ -12,6 +13,7 @@ struct GeneratorSettings {
     float height = 1;        // times the usual height for the size
     float edge = 4;          // how steeply the terrain rises from its border
     float speed = 1;         // steps for each frame, if there is time
+    float erosion = 1;       // how much rain falls once the terrain has its shape
 
     // For faults
     float steps = 500;       // how many rounds of faults to add up
@@ -28,7 +30,7 @@ struct GeneratorSettings {
     bool operator==(const GeneratorSettings&) const = default;
 };
 
-// Heightmap grown over many frames, by fault formation or from filtered noise. Heights and extents
+// Heightmap grown over many frames, by fault formation or from filtered noise, and then eroded. Heights and extents
 // are in metres. The faults are ported from Terrain.cpp in HoloLensTerrainGenDemo.
 class Terrain {
 public:
@@ -46,7 +48,7 @@ public:
     bool apply(const GeneratorSettings& settings);
     // Whether applying these keeps the terrain visible, so that it can follow a slider.
     bool appliesAtOnce(const GeneratorSettings& settings) const;
-    // Completes noise without growing it. Faults take too long for that. Returns whether it is still growing.
+    // Completes noise without growing it, except for the erosion. Faults take too long for that. Returns whether it is still growing.
     bool finishNoise();
 
     float width() const { return m_width; }
@@ -67,6 +69,10 @@ private:
     struct Fault { Vec2 start, end; };
 
     unsigned stepCount() const;
+    unsigned rainCount() const;
+    bool growing() const { return m_iteration < stepCount() || m_rain < rainCount(); }
+    void erode();
+    void undoErosion();
     void restart();
     bool needsRestart(const GeneratorSettings& settings) const;
     void addFaults();
@@ -84,6 +90,10 @@ private:
     // Made when first needed. The full noise is between these two values.
     std::unique_ptr<SpectralNoise> m_noise;
     float m_noiseLow = 0, m_noiseHigh = 1;
+    // Its result is proportional to the height too. The heights from before it are kept, to start again from.
+    std::unique_ptr<Erosion> m_erosion;
+    std::vector<float> m_uneroded;
+    unsigned m_rain = 0;  // batches of drops so far
     unsigned m_seed;
     std::mt19937 m_random;
     unsigned m_iteration = 0;
