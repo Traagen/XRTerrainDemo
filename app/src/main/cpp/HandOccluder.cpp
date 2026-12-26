@@ -4,10 +4,10 @@
 
 namespace {
 const uint32_t kVertexShader[] = {
-#include "overlay.vert.inc"
+#include "solid.vert.inc"
 };
 const uint32_t kFragmentShader[] = {
-#include "overlay.frag.inc"
+#include "solid.frag.inc"
 };
 constexpr float kPadding = 0.002f;  // metres added around the joints
 // Tracking ends at the wrist, so continue the arm a little way.

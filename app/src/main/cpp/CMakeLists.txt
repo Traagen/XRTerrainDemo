@@ -8,7 +8,7 @@ find_package(OpenXR REQUIRED CONFIG)
 
 include(shaders.cmake)
 set(GLSLC ${ANDROID_NDK}/shader-tools/${ANDROID_HOST_TAG}/glslc)
-compile_shaders(terrain.vert terrain.frag overlay.vert overlay.frag occluder.vert occluder.frag)
+compile_shaders(terrain.vert terrain.frag overlay.vert overlay.frag solid.vert solid.frag occluder.vert occluder.frag)
 
 set(GLUE ${ANDROID_NDK}/sources/android/native_app_glue)
 add_library(xrterrain SHARED

@@ -4,10 +4,10 @@
 
 namespace {
 const uint32_t kVertexShader[] = {
-#include "overlay.vert.inc"
+#include "solid.vert.inc"
 };
 const uint32_t kFragmentShader[] = {
-#include "overlay.frag.inc"
+#include "solid.frag.inc"
 };
 const uint32_t kOccluderVertexShader[] = {
 #include "occluder.vert.inc"
