@@ -3,6 +3,8 @@
 #include <functional>
 #include <vector>
 
+constexpr uint32_t kFramesInFlight = 2;
+
 struct Buffer {
     VkBuffer handle = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;

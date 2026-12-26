@@ -16,12 +16,12 @@ public:
         XrTime captured = 0;
     };
 
-    // The runtime gives either smoothed or raw depth, but not both at once. On the XREAL Aura, raw
-    // has sharp edges and shows hands, at about 10 images a second. Smoothed comes at about 50, but
-    // blurs edges over several centimetres and loses small objects.
     struct Ball { XrVector3f centre; float radius; };
 
-    DepthSensor(XrInstance instance, XrSession session, bool smooth);
+    // Uses raw depth, and the runtime can't give smoothed depth at the same time. On the XREAL Aura,
+    // raw has sharp edges and shows hands, at about 10 images a second. Smoothed comes at about 50,
+    // but blurs edges over several centimetres and loses small objects.
+    DepthSensor(XrInstance instance, XrSession session);
     ~DepthSensor();
     DepthSensor(const DepthSensor&) = delete;
     DepthSensor& operator=(const DepthSensor&) = delete;
@@ -37,6 +37,5 @@ private:
     PFN_xrAcquireDepthSwapchainImagesANDROID m_acquire;
     std::vector<XrDepthSwapchainImageANDROID> m_images;
     uint32_t m_resolution = 0;
-    bool m_smooth;
     XrResult m_lastResult = XR_SUCCESS;
 };

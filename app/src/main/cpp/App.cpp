@@ -73,9 +73,10 @@ App::App(android_app* app) : m_app(app) {
         VK_CHECK(vkCreateFence(m_vk->device, &fence, nullptr, &m_frames[i].fence));
     }
 
-    m_terrainRenderer = std::make_unique<TerrainRenderer>(*m_vk, app->activity->assetManager, m_renderPass, kSamples);
+    m_liveDepth = std::make_unique<LiveDepth>(*m_vk);
+    m_terrainRenderer = std::make_unique<TerrainRenderer>(*m_vk, app->activity->assetManager, m_renderPass, kSamples, m_liveDepth->setLayout());
     m_overlay = std::make_unique<OverlayRenderer>(*m_vk, m_renderPass, kSamples);
-    m_sceneMeshRenderer = std::make_unique<SceneMeshRenderer>(*m_vk, m_renderPass, kSamples);
+    m_sceneMeshRenderer = std::make_unique<SceneMeshRenderer>(*m_vk, m_renderPass, kSamples, m_liveDepth->setLayout());
 
     app->userData = this;
     app->onAppCmd = [](android_app* a, int32_t command) { static_cast<App*>(a->userData)->onAppCommand(command); };
@@ -88,6 +89,7 @@ App::~App() {
     m_terrainRenderer.reset();
     m_overlay.reset();
     m_sceneMeshRenderer.reset();
+    m_liveDepth.reset();
     m_depthSensor.reset();
     m_handOccluder.reset();
     if (m_scan.valid()) m_scan.wait();
@@ -642,13 +644,12 @@ void App::updateSurfaces(XrTime displayTime) {
 
 void App::startDepthSensor() {
     m_depthSensor.reset();
-    if (m_depthSupported && m_occlusion != Occlusion::Mesh)
-        m_depthSensor = std::make_unique<DepthSensor>(m_instance, m_session, m_occlusion == Occlusion::Smooth);
-    else LOGI("Live depth off, using the room mesh");
+    if (m_depthSupported && m_useDepth) m_depthSensor = std::make_unique<DepthSensor>(m_instance, m_session);
+    else LOGI("Live depth off, using only the room mesh");
 }
 
-// Passes the newest depth image to the terrain. False if the room mesh should hide the terrain instead.
-bool App::updateRealDepth(XrTime displayTime) {
+// Compares the newest depth image with the room mesh.
+void App::updateLiveDepth(XrTime displayTime) {
     DepthSensor::Image image;
     if (m_depthSensor) {
         const double start = now();
@@ -659,7 +660,7 @@ bool App::updateRealDepth(XrTime displayTime) {
         } else if (image.captured != m_depthStats.last) {
             m_depthStats.last = image.captured;
             // The tracked hands do a better job of hiding the terrain, so leave them out of the depth.
-            m_terrainRenderer->addDepthImage(image, start, m_handOccluder ? m_handOccluder->enclose(m_space, image.captured) : std::vector<DepthSensor::Ball>{});
+            m_liveDepth->add(image, m_handOccluder ? m_handOccluder->enclose(m_space, image.captured) : std::vector<DepthSensor::Ball>{}, m_sceneMeshRenderer->occluder(), terrainBase());
             m_depthStats.ages.push_back((displayTime - image.captured) * 1e-6f);
             uint32_t known = 0;
             const uint32_t count = 2 * image.resolution * image.resolution;
@@ -669,11 +670,13 @@ bool App::updateRealDepth(XrTime displayTime) {
         }
         m_depthStats.costs.push_back(float(now() - start) * 1e3f);
     }
-    return m_terrainRenderer->setDepthImages(m_frameIndex, now(), terrainToWorld(), *m_terrain);
+    m_liveDepth->update(m_frameIndex, now(), terrainBase());
 }
 
+LiveDepth::Base App::terrainBase() const { return {rigidInverse(terrainToWorld()), m_terrain->width(), m_terrain->depth()}; }
+
 void App::updateOccluderBase() {
-    if (m_terrain) m_sceneMeshRenderer->setBase({{rigidInverse(terrainToWorld()), m_terrain->width(), m_terrain->depth()}});
+    if (m_terrain) m_sceneMeshRenderer->setBase(terrainBase());
     else m_sceneMeshRenderer->setBase(std::nullopt);
 }
 
@@ -713,6 +716,7 @@ void App::placeFloatingTerrain() { setTerrain(kFloatingWidth, kFloatingDepth, kF
 void App::chooseAnotherSurface() {
     LOGI("Choosing another surface");
     m_terrain.reset();
+    m_liveDepth->clear();
     m_growing = false;
     updateOccluderBase();
     if (m_terrainAnchor) XR_CHECK(xrDestroySpace(m_terrainAnchor));
@@ -853,16 +857,19 @@ bool App::renderViews(XrTime displayTime, std::array<XrCompositionLayerProjectio
     vkCmdSetViewport(frame.cmd, 0, 1, &viewport);
     vkCmdSetScissor(frame.cmd, 0, 1, &scissor);
     // The real room goes first, so that its depth hides the parts of the terrain behind it.
-    const bool live = m_terrain && updateRealDepth(displayTime);
-    if (m_terrain && !live) m_sceneMeshRenderer->drawOccluder(frame.cmd, m_frameIndex, viewProjection);
-    if (!m_terrain) m_sceneMeshRenderer->drawWireframe(frame.cmd, m_frameIndex, viewProjection);
+    if (m_terrain) {
+        updateLiveDepth(displayTime);
+        m_sceneMeshRenderer->drawOccluder(frame.cmd, m_frameIndex, viewProjection, m_liveDepth->set(m_frameIndex));
+    } else {
+        m_sceneMeshRenderer->drawWireframe(frame.cmd, m_frameIndex, viewProjection);
+    }
     if (m_terrain && m_handOccluder) {
         m_handOccluder->update(m_space, displayTime);
         m_handOccluder->draw(frame.cmd, m_frameIndex, viewProjection);
     }
     if (m_terrain) {
         const Mat4 model = terrainToWorld();
-        m_terrainRenderer->draw(frame.cmd, m_frameIndex, {viewProjection[0] * model, viewProjection[1] * model});
+        m_terrainRenderer->draw(frame.cmd, m_frameIndex, {viewProjection[0] * model, viewProjection[1] * model}, m_liveDepth->set(m_frameIndex));
     }
     buildOverlay((views[0].pose.position + views[1].pose.position) * 0.5f);
     m_overlay->draw(frame.cmd, m_frameIndex, viewProjection);
@@ -894,12 +901,19 @@ void App::logFrameRate() {
              stats.images, age, oldest, stats.images ? 100 * stats.known / stats.images : 0, cost, slowest, stats.missing);
     }
     stats = {.last = stats.last};
+    const LiveDepth::Stats compared = m_liveDepth->takeStats();
+    if (!compared.times.empty()) {
+        const auto [time, slowest] = medianAndMax(compared.times);
+        const float n = float(compared.times.size());
+        LOGI("  compared %.0f with the mesh in %.1f ms (at most %.1f), skipped %u; mesh lacks %.2f%% of the view, still has %.2f%% that is gone; movement at most %u pixels, quick for %u",
+             n, time, slowest, compared.skipped, 100 * compared.added / n, 100 * compared.gone / n, compared.movement, compared.quick);
+    }
 
-    // For comparing: adb shell setprop debug.xrterrain.occlusion raw|smooth|mesh
+    // For comparing: adb shell setprop debug.xrterrain.occlusion both|mesh
     char value[PROP_VALUE_MAX] = "";
     __system_property_get("debug.xrterrain.occlusion", value);
-    const Occlusion wanted = !strcmp(value, "mesh") ? Occlusion::Mesh : !strcmp(value, "smooth") ? Occlusion::Smooth : Occlusion::Raw;
-    if (wanted == m_occlusion) return;
-    m_occlusion = wanted;
+    const bool wanted = strcmp(value, "mesh") != 0;
+    if (wanted == m_useDepth) return;
+    m_useDepth = wanted;
     if (m_sceneMesh) startDepthSensor();
 }

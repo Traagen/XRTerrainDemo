@@ -8,10 +8,9 @@ bool DepthSensor::isSupported(XrInstance instance, XrSystemId system) {
     return depth.supportsDepthTracking;
 }
 
-DepthSensor::DepthSensor(XrInstance instance, XrSession session, bool smooth)
+DepthSensor::DepthSensor(XrInstance instance, XrSession session)
     : m_destroy(xrFunction<PFN_xrDestroyDepthSwapchainANDROID>(instance, "xrDestroyDepthSwapchainANDROID")),
-      m_acquire(xrFunction<PFN_xrAcquireDepthSwapchainImagesANDROID>(instance, "xrAcquireDepthSwapchainImagesANDROID")),
-      m_smooth(smooth) {
+      m_acquire(xrFunction<PFN_xrAcquireDepthSwapchainImagesANDROID>(instance, "xrAcquireDepthSwapchainImagesANDROID")) {
     const auto enumerate = xrFunction<PFN_xrEnumerateDepthResolutionsANDROID>(instance, "xrEnumerateDepthResolutionsANDROID");
     uint32_t count = 0;
     XR_CHECK(enumerate(session, 0, &count, nullptr));
@@ -23,14 +22,14 @@ DepthSensor::DepthSensor(XrInstance instance, XrSession session, bool smooth)
 
     XrDepthSwapchainCreateInfoANDROID info{XR_TYPE_DEPTH_SWAPCHAIN_CREATE_INFO_ANDROID};
     info.resolution = best;
-    info.createFlags = smooth ? XR_DEPTH_SWAPCHAIN_CREATE_SMOOTH_DEPTH_IMAGE_BIT_ANDROID : XR_DEPTH_SWAPCHAIN_CREATE_RAW_DEPTH_IMAGE_BIT_ANDROID;
+    info.createFlags = XR_DEPTH_SWAPCHAIN_CREATE_RAW_DEPTH_IMAGE_BIT_ANDROID;
     XR_CHECK(xrFunction<PFN_xrCreateDepthSwapchainANDROID>(instance, "xrCreateDepthSwapchainANDROID")(session, &info, &m_swapchain));
 
     const auto images = xrFunction<PFN_xrEnumerateDepthSwapchainImagesANDROID>(instance, "xrEnumerateDepthSwapchainImagesANDROID");
     XR_CHECK(images(m_swapchain, 0, &count, nullptr));
     m_images.resize(count, {XR_TYPE_DEPTH_SWAPCHAIN_IMAGE_ANDROID});
     XR_CHECK(images(m_swapchain, count, &count, m_images.data()));
-    LOGI("Live depth on, %u x %u, %s", m_resolution, m_resolution, smooth ? "smoothed" : "raw");
+    LOGI("Live depth on, %u x %u", m_resolution, m_resolution);
 }
 
 DepthSensor::~DepthSensor() { m_destroy(m_swapchain); }
@@ -48,7 +47,7 @@ DepthSensor::Image DepthSensor::acquire(XrSpace space, XrTime displayTime) {
 
     const XrDepthSwapchainImageANDROID& source = m_images[acquired.acquiredIndex];
     Image image;
-    image.depths = m_smooth ? source.smoothDepthImage : source.rawDepthImage;
+    image.depths = source.rawDepthImage;
     image.resolution = m_resolution;
     for (int eye = 0; eye < 2; ++eye) {
         image.poses[eye] = acquired.views[eye].pose;

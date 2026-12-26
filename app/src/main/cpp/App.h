@@ -2,6 +2,7 @@
 #include "Common.h"
 #include "DepthSensor.h"
 #include "HandOccluder.h"
+#include "LiveDepth.h"
 #include "OverlayRenderer.h"
 #include "SceneMesh.h"
 #include "SceneMeshRenderer.h"
@@ -87,6 +88,7 @@ private:
     void setTerrain(float width, float depth, const XrPosef& pose);
     void updateSurfaces(XrTime displayTime);
     Mat4 terrainToWorld() const;
+    LiveDepth::Base terrainBase() const;
     void buildOverlay(XrVector3f eye);
     void logInteractionProfiles();
     void renderFrame();
@@ -94,7 +96,7 @@ private:
     void logFrameRate();
     void startDepthSensor();
     bool ask(const char* permission, uint32_t& requests);
-    bool updateRealDepth(XrTime displayTime);
+    void updateLiveDepth(XrTime displayTime);
 
     android_app* m_app;
     XrInstance m_instance = XR_NULL_HANDLE;
@@ -124,7 +126,7 @@ private:
     std::unique_ptr<DepthSensor> m_depthSensor;
     std::unique_ptr<HandOccluder> m_handOccluder;  // null until the user allows it
     bool m_depthSupported = false, m_handsSupported = false;
-    enum class Occlusion { Raw, Smooth, Mesh } m_occlusion = Occlusion::Raw;
+    bool m_useDepth = true;
     struct { std::vector<float> ages, costs; uint32_t images = 0, missing = 0; float known = 0; XrTime last = 0; } m_depthStats;
     std::future<Scan> m_scan;                // running in the background; it alone uses m_sceneMesh
     std::vector<Surface> m_surfaces;
@@ -140,6 +142,7 @@ private:
     XrSpace m_terrainAnchor = XR_NULL_HANDLE;
     bool m_growing = false;
 
+    std::unique_ptr<LiveDepth> m_liveDepth;
     std::unique_ptr<TerrainRenderer> m_terrainRenderer;
     std::unique_ptr<OverlayRenderer> m_overlay;
     std::unique_ptr<SceneMeshRenderer> m_sceneMeshRenderer;
