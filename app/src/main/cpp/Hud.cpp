@@ -50,6 +50,7 @@ constexpr Setting kGlacierSettings[] = {
     {"Plucking", &GeneratorSettings::quarrying, 0, 3, 0.1f, "%.0f%%", 100},
     {"Grinding", &GeneratorSettings::abrasion, 0, 3, 0.1f, "%.0f%%", 100},
     {"Sliding", &GeneratorSettings::sliding, 0.1f, 3, 0.1f, "%.0f%%", 100},
+    {"Moraines", &GeneratorSettings::moraines, 0, 3, 0.1f, "%.0f%%", 100},
 };
 
 std::string print(const char* format, auto... values) {

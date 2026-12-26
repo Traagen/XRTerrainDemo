@@ -16,7 +16,7 @@ layout(set = 0, binding = 2) uniform Shading {
 layout(set = 0, binding = 3) uniform sampler2D lightMap;
 // Ground worn away, ground that settled, water that passed, and stones from cliffs above. See Erosion::describe.
 layout(set = 0, binding = 5) uniform sampler2D groundMap;
-// Thickness of the ice, how far it is above the snow line, and how far glaciers scoured the ground. See GlacialErosion::describe.
+// Thickness of the ice, how far it is above the snow line, how far glaciers scoured the ground, and the rock on the ice or left behind. See GlacialErosion::describe.
 layout(set = 0, binding = 6) uniform sampler2D iceMap;
 
 layout(location = 0) in vec2 inUv;
@@ -108,13 +108,18 @@ void main() {
     // Glaciers leave bare rock behind on the slopes, and cover everything while they last.
     vec4 frozen = texture(iceMap, inUv);
     rock = max(rock, smoothstep(0.35, 0.60, slope + frozen.z * 0.12) * smoothstep(0.1, 0.4, frozen.z));
+    // Moraines are heaps of stones, with soil and some grass between them where they are flat.
+    float moraine = smoothstep(0.15, 0.6, frozen.w + detail * 0.4 + patches * 0.15);
     float ice = smoothstep(0.10, 0.30, frozen.x + detail * 0.15);
     float firn = smoothstep(0.40, 0.60, frozen.y + patches * 0.15 + detail * 0.2);
     snow = mix(snow, firn, ice);
     float bare = ice * (1.0 - firn);
     rock *= 1.0 - ice;
     rock *= 1.0 - snow;
+    rock *= 1.0 - moraine * 0.8;
+    scree = max(scree, moraine * smoothstep(0.10, 0.35, slope + detail * 0.2));
     scree *= (1.0 - snow) * (1.0 - rock) * (1.0 - ice);
+    soil = max(soil, moraine * 0.75);
     soil *= (1.0 - snow) * (1.0 - rock) * (1.0 - scree) * (1.0 - ice);
     float grass = (1.0 - snow) * (1.0 - ice) * (1.0 - rock) * (1.0 - scree) * (1.0 - soil);
     cover(kGrass, grass);
@@ -128,6 +133,8 @@ void main() {
     color *= (1.0 + patches * 0.5) / total;
     // Bare ice is blue-grey, with dirt on it where it is thin. Its bumps come from the snow's.
     vec3 glacier = mix(vec3(0.20, 0.20, 0.19), vec3(0.33, 0.46, 0.54), smoothstep(0.2, 0.9, frozen.x + detail * 0.4)) * (1.0 + detail * 0.5);
+    // Rock melts out of it, in dark bands along the flow.
+    glacier = mix(glacier, vec3(0.13, 0.12, 0.11) * (1.0 + detail), smoothstep(0.15, 0.7, frozen.w + detail * 0.3) * 0.85);
     color = mix(color, glacier, bare);
     normal = normalize(normal);
     roughness = clamp(roughness / total, 0.25, 1.0);

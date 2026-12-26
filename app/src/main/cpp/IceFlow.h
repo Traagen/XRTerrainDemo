@@ -31,7 +31,8 @@ public:
     void updateFlow(const Settings& settings, int iterations, int stressIterations);
     // The longest step that the current velocities allow, in years.
     float longestStep() const;
-    void move(float years);
+    // The ice takes along its share of what it carries, in every cell.
+    void move(float years, std::vector<float>* carried = nullptr);
     // Wears down the bed. The factor speeds up erosion only, which is far slower than the ice.
     void erode(const Settings& settings, float years, float factor);
 
@@ -41,6 +42,8 @@ public:
     std::vector<float>& bed() { return m_bed; }
     const std::vector<float>& ice() const { return m_ice; }
     const std::vector<float>& bed() const { return m_bed; }
+    // Metres that the last call of erode took from the bed.
+    const std::vector<float>& eroded() const { return m_eroded; }
     float fastest() const { return m_fastest; }
 
 private:
@@ -69,5 +72,5 @@ private:
     Field m_xx, m_yy, m_xy, m_flat;  // the last is the square of the horizontal stresses together
     Field m_xxDx, m_yyDx, m_xyDx, m_xxDy, m_yyDy, m_xyDy;
     Field m_total;                    // the square of the effective stress, averaged over the depth
-    Field m_dragX, m_dragY, m_drag, m_slip, m_pressure, m_change;
+    Field m_dragX, m_dragY, m_drag, m_slip, m_pressure, m_change, m_carriedChange, m_eroded;
 };

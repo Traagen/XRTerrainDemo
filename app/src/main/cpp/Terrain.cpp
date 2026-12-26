@@ -72,7 +72,7 @@ unsigned Terrain::rainCount() const {
 
 void Terrain::freeze() {
     if (!m_glaciers) {
-        const GlacialErosion::Settings settings{m_settings.snowLine, m_settings.iceAge, m_settings.quarrying, m_settings.abrasion, m_settings.sliding, m_settings.keepIce};
+        const GlacialErosion::Settings settings{m_settings.snowLine, m_settings.iceAge, m_settings.quarrying, m_settings.abrasion, m_settings.sliding, m_settings.moraines, m_settings.keepIce};
         m_unfrozen = m_heights;
         m_glaciers = std::make_unique<GlacialErosion>(m_heights, m_columns, m_rows, m_width, m_depth, kUsualPeak * m_sizeScale * m_settings.height, settings);
     }
@@ -171,6 +171,7 @@ bool Terrain::needsRestart(const GeneratorSettings& settings) const {
     before.quarrying = settings.quarrying;
     before.abrasion = settings.abrasion;
     before.sliding = settings.sliding;
+    before.moraines = settings.moraines;
     // Fewer or more steps only matter from here on, unless there are already too many.
     if (m_iteration <= unsigned(settings.steps)) before.steps = settings.steps;
     return !(before == settings);
@@ -178,7 +179,7 @@ bool Terrain::needsRestart(const GeneratorSettings& settings) const {
 
 // Whether the ice age has to start over, from the terrain's first shape.
 bool Terrain::changesGlaciers(const GeneratorSettings& settings) const {
-    auto choices = [](const GeneratorSettings& s) { return std::tuple(s.keepIce, s.snowLine, s.iceAge, s.quarrying, s.abrasion, s.sliding); };
+    auto choices = [](const GeneratorSettings& s) { return std::tuple(s.keepIce, s.snowLine, s.iceAge, s.quarrying, s.abrasion, s.sliding, s.moraines); };
     return settings.glaciers != m_settings.glaciers || (settings.glaciers && choices(settings) != choices(m_settings));
 }
 

@@ -25,7 +25,7 @@ IceFlow::IceFlow(int columns, int rows, float cell, std::vector<float> bed) : m_
     for (Field* f : {&m_y.slope, &m_y.bedSlope, &m_y.ice, &m_y.creep, &m_y.slip, &m_y.speed}) f->assign(size_t(columns) * (rows + 1), 0.0f);
     m_corner.assign(size_t(columns + 1) * (rows + 1), 0.0f);
     for (Field* f : {&m_inside, &m_ice, &m_slopeX, &m_slopeY, &m_bedX, &m_bedY, &m_strainXX, &m_strainYY, &m_strainXY, &m_xx, &m_yy, &m_xy, &m_flat,
-                     &m_xxDx, &m_yyDx, &m_xyDx, &m_xxDy, &m_yyDy, &m_xyDy, &m_total, &m_dragX, &m_dragY, &m_drag, &m_slip, &m_pressure, &m_change})
+                     &m_xxDx, &m_yyDx, &m_xyDx, &m_xxDy, &m_yyDy, &m_xyDy, &m_total, &m_dragX, &m_dragY, &m_drag, &m_slip, &m_pressure, &m_change, &m_carriedChange, &m_eroded})
         f->assign(cells, 0.0f);
 }
 
@@ -233,10 +233,11 @@ void IceFlow::updateFlow(const Settings& s, int iterations, int stressIterations
 
 float IceFlow::longestStep() const { return kCourant * m_cell / (m_fastest + 1); }
 
-void IceFlow::move(float years) {
+void IceFlow::move(float years, std::vector<float>* carried) {
     const int w = m_columns, h = m_rows;
     const float scale = years / m_cell;
     std::fill(m_change.begin(), m_change.end(), 0.0f);
+    std::fill(m_carriedChange.begin(), m_carriedChange.end(), 0.0f);
     auto direction = [&](const Faces& f, int step, int firstRow, int firstColumn) {
         for (int r = firstRow; r < h; ++r)
             for (int c = firstColumn; c < w; ++c) {
@@ -245,15 +246,23 @@ void IceFlow::move(float years) {
                 const float moved = std::clamp(f.speed[at] * f.ice[at] * scale, -0.25f * m_ice[q], 0.25f * m_ice[p]);
                 m_change[p] -= moved;
                 m_change[q] += moved;
+                if (!carried || moved == 0) continue;
+                const int from = moved > 0 ? p : q;
+                const float load = (*carried)[from] * moved / m_ice[from];
+                m_carriedChange[p] -= load;
+                m_carriedChange[q] += load;
             }
     };
     direction(m_x, 1, 0, 1);
     direction(m_y, w, 1, 0);
     for (size_t i = 0; i < m_ice.size(); ++i) m_ice[i] = std::max(m_ice[i] + m_change[i], 0.0f);
+    if (carried)
+        for (size_t i = 0; i < m_ice.size(); ++i) (*carried)[i] = std::max((*carried)[i] + m_carriedChange[i], 0.0f);
 }
 
 void IceFlow::erode(const Settings& s, float years, float factor) {
     const int w = m_columns;
+    std::fill(m_eroded.begin(), m_eroded.end(), 0.0f);
     for (int r = 0; r < m_rows; ++r)
         for (int c = 0; c < w; ++c) {
             const int i = r * w + c, x = r * m_x.stride + c;
@@ -264,6 +273,7 @@ void IceFlow::erode(const Settings& s, float years, float factor) {
             const float load = std::clamp(0.01f * (m_pressure[i] - 0.25f * kWaterPressure * m_ice[i]), 0.0f, 3.0f);
             const float plucked = std::min(s.quarrying * load * speed * along * steepness, s.mostErosion);
             const float ground = std::min(s.abrasion * m_drag[i] * speed * speed * steepness, s.mostErosion);
-            m_bed[i] -= (plucked + ground) * years * factor;
+            m_eroded[i] = std::min((plucked + ground) * years * factor, std::max(m_bed[i], 0.0f));
+            m_bed[i] -= m_eroded[i];
         }
 }

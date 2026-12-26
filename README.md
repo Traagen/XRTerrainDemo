@@ -14,7 +14,7 @@ This is a port of the DirectX version of [HoloLensTerrainGenDemo](https://github
 ## Features
 
 - Two terrain generators: **fault formation**, from the original demo, and **filtered noise**, which shapes white noise with a pink noise filter through a 2D FFT.
-- Optional **ice ages**: glaciers grow, flow downhill, carve out hollows and wide valleys, and melt again. The ice moves by [iSOSIA](https://doi.org/10.1029/2010JF001900), a model from glacier research.
+- Optional **ice ages**: glaciers grow, flow downhill, carve out hollows and wide valleys, pile up moraines, and melt again. The ice moves by [iSOSIA](https://doi.org/10.1029/2010JF001900), a model from glacier research.
 - Erosion by simulated raindrops, which carve gullies and fill hollows.
 - Photoscanned grass, soil, rock, scree, snow and ice, placed by height, slope and what the erosion did.
 - Soft shadows and sky light, recalculated whenever the terrain changes.
@@ -164,8 +164,9 @@ Glaciers are off at first. Turn them on from the **Glaciers** page of the panel.
 | Plucking | How much rock the ice tears from its bed, mostly from ledges and steep steps |
 | Grinding | How much the ice scours its bed, mostly where it moves fast |
 | Sliding | How easily the ice slides over its bed. Both kinds of erosion need it to slide |
+| Moraines | How much of the carved rock stays on the terrain. The ice carries it along and leaves it where it melts, and rivers wash away the rest |
 
-The model treats the terrain as a mountain range 15 km across. Real ice ages take many thousands of years, so erosion runs faster than in reality compared with the ice.
+The model treats the terrain as a mountain range 15 km across. Real ice ages take many thousands of years, so erosion runs faster than in reality compared with the ice. iSOSIA only covers how the ice flows; the snow, rockfall and moraines are simpler additions.
 
 ## Project layout
 

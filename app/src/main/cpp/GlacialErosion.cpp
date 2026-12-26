@@ -8,13 +8,21 @@ constexpr float kJobTime = 0.012f;     // seconds, for about one new result each
 // The model's measures, in metres. Together they make the usual terrain as steep in the model as it looks.
 constexpr float kShortSide = 15000, kUsualPeak = 2571;
 constexpr float kCellsAcross = 60, kMostCells = 8000;
-constexpr float kCooling = 60, kCold = 240, kWarming = 50, kLastMelt = 100;  // years
+constexpr float kCooling = 60, kCold = 240, kLastMelt = 100;  // years
+// The ice retreats in stages, and builds moraines during the pauses. How far the snow line has gone up to the peak by then.
+struct Stage { float years, risen; };
+constexpr Stage kWarming[] = {{8, 0.3f}, {30, 0.3f}, {38, 0.6f}, {60, 0.6f}, {75, 1}};
+constexpr float kWarmingTime = 75;
 constexpr float kBalance = 0.015f;    // metres of ice a year, for each metre above or below the snow line
 constexpr float kMostSnow = 2.5f, kMostMelt = 12;
 constexpr float kErosionSpeed = 13;   // stands in for the many thousands of years that real glaciers take
 constexpr int kIterations = 2, kStressIterations = 1;
 constexpr float kSnowHolds = 0.7f, kLooseSnow = 30;  // steepest slope, and metres of ice that can still avalanche
 constexpr float kRockHolds = 1.2f;
+constexpr float kLooseRockHolds = 0.6f;
+constexpr float kKept = 0.15f;        // rivers wash away the rest of the rock
+constexpr float kCarries = 25;        // metres of ice. Thinner ice drops its rock
+constexpr float kDropTime = 4, kMeltsOut = 0.3f;  // years, and the part of the rock in melting ice that ends up on the ground
 constexpr float kPolish = 60;         // metres of erosion that remove the small bumps
 
 uint32_t toByte(float v) { return uint32_t(std::clamp(v, 0.0f, 1.0f) * 255 + 0.5f); }
@@ -53,7 +61,8 @@ GlacialErosion::GlacialErosion(const std::vector<float>& heights, unsigned colum
           const int w = cells(width, cellSize(columns, width, depth)), h = cells(depth, cellSize(columns, width, depth));
           return IceFlow(w, h, m_cell, coarsen(heights, columns, rows, w, h, 1 / m_scale));
       }()),
-      m_before(m_flow.bed()), m_balance(m_before.size()), m_moved(m_before.size()),
+      m_before(m_flow.bed()), m_balance(m_before.size()), m_moved(m_before.size()), m_debris(m_before.size()), m_till(m_before.size()),
+      m_kept(std::min(kKept * settings.moraines, 1.0f)),
       m_acrossX(blends(columns, m_flow.columns())), m_acrossY(blends(rows, m_flow.rows())),
       m_ground(heights), m_marks(heights.size(), 0) {
     m_peak = std::max(*std::max_element(m_before.begin(), m_before.end()), 1.0f);
@@ -115,11 +124,17 @@ void GlacialErosion::refine(const std::vector<float>& coarse, std::vector<float>
 
 // Comes down from the peak, stays, and goes back up to well above it.
 float GlacialErosion::snowLine() const {
-    const float cold = m_peak * m_settings.snowLine, warm = m_peak + 500;
+    const float cold = m_peak * m_settings.snowLine;
     const float end = kCooling + kCold * m_settings.length;
     if (m_years < kCooling) return m_peak + (cold - m_peak) * m_years / kCooling;
     if (m_years < end) return cold;
-    return cold + (warm - cold) * std::min((m_years - end) / kWarming, 1.0f);
+    Stage before{0, 0};
+    for (const Stage& next : kWarming) {
+        const float years = m_years - end;
+        if (years < next.years) return cold + (m_peak - cold) * (before.risen + (next.risen - before.risen) * (years - before.years) / (next.years - before.years));
+        before = next;
+    }
+    return m_peak + 500;
 }
 
 bool GlacialErosion::update(std::vector<float>& heights) {
@@ -147,25 +162,51 @@ bool GlacialErosion::step() {
     const int w = m_flow.columns(), h = m_flow.rows();
     m_flow.updateFlow(m_flowSettings, kIterations, kStressIterations);
     const float years = std::min(m_flow.longestStep(), 1.0f);
-    m_flow.move(years);
+    m_flow.move(years, &m_debris);
     m_flow.erode(m_flowSettings, years, kErosionSpeed);
+    for (size_t i = 0; i < m_debris.size(); ++i) {
+        // Loose rock goes first, and none of it is lost this time.
+        const float eroded = m_flow.eroded()[i], loose = std::min(eroded, m_till[i]);
+        m_till[i] -= loose;
+        m_debris[i] += loose + (eroded - loose) * m_kept;
+    }
     const float line = snowLine();
     for (size_t i = 0; i < ice.size(); ++i) m_balance[i] = std::clamp((bed[i] + ice[i] - line) * kBalance, -kMostMelt, kMostSnow);
     m_flow.addIce(m_balance, years);
     weather(years);
+    deposit(years);
     // Ice that reaches the border falls off the edge of the world.
-    for (int c = 0; c < w; ++c) ice[c] = ice[size_t(h - 1) * w + c] = 0;
-    for (int r = 0; r < h; ++r) ice[size_t(r) * w] = ice[size_t(r) * w + w - 1] = 0;
+    for (std::vector<float>* layer : {&ice, &m_debris}) {
+        for (int c = 0; c < w; ++c) (*layer)[c] = (*layer)[size_t(h - 1) * w + c] = 0;
+        for (int r = 0; r < h; ++r) (*layer)[size_t(r) * w] = (*layer)[size_t(r) * w + w - 1] = 0;
+    }
     m_years += years;
 
     const float coldest = kCooling + kCold * m_settings.length;
     if (m_settings.keepIce) {
         m_over = m_years >= coldest;
-    } else if (m_years >= coldest + kWarming) {
-        m_over = m_years >= coldest + kWarming + kLastMelt || *std::max_element(ice.begin(), ice.end()) < 1;
-        if (m_over) std::fill(ice.begin(), ice.end(), 0.0f);
+    } else if (m_years >= coldest + kWarmingTime) {
+        m_over = m_years >= coldest + kWarmingTime + kLastMelt || *std::max_element(ice.begin(), ice.end()) < 1;
+        if (m_over) {
+            std::fill(ice.begin(), ice.end(), 0.0f);
+            deposit(1000);
+        }
     }
     return !m_over;
+}
+
+// Leaves rock behind where the ice gets thin, which is along its sides and at its end, and some where it melts.
+void GlacialErosion::deposit(float years) {
+    const auto& ice = m_flow.ice();
+    for (size_t i = 0; i < m_debris.size(); ++i) {
+        if (m_debris[i] <= 0) continue;
+        const float thin = std::max(1 - ice[i] / kCarries, 0.0f) / kDropTime;
+        const float melted = std::max(-m_balance[i], 0.0f) * kMeltsOut / (ice[i] + kCarries);
+        const float dropped = ice[i] > 0 ? m_debris[i] * std::min((thin + melted) * years, 1.0f) : m_debris[i];
+        m_debris[i] -= dropped;
+        m_till[i] += dropped;
+        m_flow.bed()[i] += dropped;
+    }
 }
 
 // Snow slides off steep slopes, and rock that the ice has undercut comes down.
@@ -193,7 +234,16 @@ void GlacialErosion::weather(float years) {
     slide(ice, kSnowHolds, [&](int i) { return bed[i] + ice[i]; }, [&](int i, float excess) {
         return ice[i] < kLooseSnow ? std::min(ice[i], excess * 0.5f) * std::min(years, 1.0f) : 0.0f;
     });
+    slide(m_till, kLooseRockHolds, [&](int i) { return bed[i]; }, [&](int i, float excess) { return std::min(m_till[i], excess * std::min(years * 0.2f, 0.2f)); });
+    for (size_t i = 0; i < bed.size(); ++i) bed[i] += m_moved[i];
     slide(bed, kRockHolds, [&](int i) { return bed[i]; }, [&](int, float excess) { return excess * std::min(years * 0.02f, 0.2f); });
+    for (size_t i = 0; i < bed.size(); ++i) {
+        if (m_moved[i] < 0) m_till[i] = std::max(m_till[i] + m_moved[i], 0.0f);
+        if (m_moved[i] <= 0 || ice[i] < kLooseSnow) continue;
+        // It landed on a glacier, which carries it along.
+        bed[i] -= m_moved[i];
+        m_debris[i] += m_moved[i] * m_kept;
+    }
     // The surface that the terrain stands on is as low as it goes.
     for (float& b : bed) b = std::max(b, 0.0f);
 }
@@ -202,6 +252,8 @@ void GlacialErosion::describeResult() {
     for (size_t i = 0; i < m_moved.size(); ++i) m_moved[i] = m_flow.bed()[i] - m_before[i];
     refine(m_moved, m_worn, &Blend::sharp);
     refine(m_flow.ice(), m_ice, &Blend::smooth);
+    refine(m_debris, m_load, &Blend::smooth);
+    refine(m_till, m_loose, &Blend::smooth);
     const float line = snowLine();
     // Fades out over the last two cells before the border.
     const float fadeX = (m_flow.columns() - 1) / (2.0f * (m_columns - 1)), fadeY = (m_flow.rows() - 1) / (2.0f * (m_rows - 1));
@@ -209,12 +261,15 @@ void GlacialErosion::describeResult() {
         for (unsigned x = 1; x + 1 < m_columns; ++x) {
             const size_t i = size_t(y) * m_columns + x;
             const float fade = std::min({1.0f, std::min(x, m_columns - 1 - x) * fadeX, std::min(y, m_rows - 1 - y) * fadeY});
-            const float change = m_worn[i] * fade, polish = std::min(std::max(-change, 0.0f) / kPolish, 1.0f);
+            const float change = m_worn[i] * fade, loose = m_loose[i] * fade;
+            // The change has the loose rock in it, but it also buries the small bumps.
+            const float scoured = std::max(loose - change, 0.0f), polish = std::min((scoured + loose) / kPolish, 1.0f);
             const float ground = std::max(m_ground[i] + change - m_detail[i] * polish, 0.0f);
             // The surface of the ice is smooth, so it fills the hollows and leaves the crags sticking out.
             const float surface = m_ground[i] - m_detail[i] + change + m_ice[i] * fade;
             const float ice = std::clamp(surface - ground, 0.0f, 2 * m_ice[i] * fade);
             m_result[i] = ground + ice;
-            m_resultMarks[i] = toByte(ice / 60) | toByte((ground + ice - line) / 300 + 0.5f) << 8 | toByte(-change / 200) << 16;
+            m_resultMarks[i] = toByte(ice / 60) | toByte((ground + ice - line) / 300 + 0.5f) << 8 | toByte(scoured / 200) << 16 |
+                               toByte(ice > kCarries ? m_load[i] * fade / 150 : loose / 100) << 24;
         }
 }
