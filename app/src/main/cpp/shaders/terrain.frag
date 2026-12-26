@@ -1,5 +1,6 @@
 #version 450
-// Covers the terrain with photoscanned materials, chosen by height and slope. TerrainLighting works out the shadows.
+// Covers the terrain with photoscanned materials, chosen by height, slope and what the erosion did.
+// TerrainLighting works out the shadows.
 
 // One layer for each material. The order matches tools/pack_materials.py.
 const int kGrass = 0, kSoil = 1, kRock = 2, kScree = 3, kSnow = 4, kMaterials = 5;
@@ -13,6 +14,8 @@ layout(set = 0, binding = 2) uniform Shading {
 };
 // Normal in xy, then how much of the sun and the sky each point can see.
 layout(set = 0, binding = 3) uniform sampler2D lightMap;
+// Ground worn away, ground that settled, water that passed, and stones from cliffs above. See Erosion::describe.
+layout(set = 0, binding = 5) uniform sampler2D groundMap;
 
 layout(location = 0) in vec2 inUv;
 layout(location = 1) in vec3 inPosition;  // metres
@@ -85,15 +88,31 @@ void main() {
     float patches = dot(texture(materialColor, vec3(patchUv / 1.7, kSoil)).rgb, vec3(3.0)) - 1.2;
     float detail = texture(materialColor, vec3(patchUv / 0.27, kScree)).a - 0.5;
 
-    float slope = acos(min(terrainNormal.z, 1.0)) + patches * 0.12 + detail * 0.15;
+    vec4 ground = texture(groundMap, inUv);
+    float worn = ground.x, settled = ground.y, water = ground.z, stones = ground.w;
+
+    float steepness = acos(min(terrainNormal.z, 1.0));
+    float slope = steepness + patches * 0.12 + detail * 0.15;
     float height = inPosition.z * heightScale + patches * 0.02 + detail * 0.04;
-    float rock = smoothstep(0.50, 0.68, slope + smoothstep(0.08, 0.24, height) * 0.25);
-    float snow = smoothstep(0.20, 0.25, height) * (1.0 - smoothstep(0.55, 0.75, slope));
-    float soil = smoothstep(0.24, 0.42, slope + smoothstep(0.08, 0.20, height) * 0.25);
+    float highland = smoothstep(0.08, 0.24, height) * 0.25;
+    // Running water strips the ground down to the rock, and what it leaves behind covers the rock again.
+    float rock = smoothstep(0.50, 0.68, slope + highland + worn * 0.15 - settled * 0.25);
+    // Snow collects in hollows and slides off steep slopes.
+    float snow = smoothstep(0.20, 0.25, height + settled * 0.03 - worn * 0.015) * (1.0 - smoothstep(0.55, 0.75, slope));
+    // Stones pile up below cliffs, where it isn't too steep for them to stay.
+    float scree = smoothstep(0.14, 0.34, stones + detail * 0.25) * smoothstep(0.10, 0.22, steepness) * (1.0 - smoothstep(0.60, 0.75, steepness));
+    // Grass needs soil that stays in place, and does best where there is water.
+    float soil = smoothstep(0.24, 0.42, slope + highland + worn * 0.10 - settled * 0.15 - water * 0.08);
     rock *= 1.0 - snow;
-    soil *= (1.0 - snow) * (1.0 - rock);
-    cover(kGrass, (1.0 - snow) * (1.0 - rock) * (1.0 - soil));
+    scree *= (1.0 - snow) * (1.0 - rock);
+    soil *= (1.0 - snow) * (1.0 - rock) * (1.0 - scree);
+    float grass = (1.0 - snow) * (1.0 - rock) * (1.0 - scree) * (1.0 - soil);
+    cover(kGrass, grass);
+    // From dry ridges to damp valley floors.
+    float damp = clamp(water * 1.2 + settled * 0.5 - highland * 1.5 + patches * 0.4, 0.0, 1.0);
+    color *= mix(vec3(1.28, 1.08, 1.0), vec3(0.72, 0.92, 0.75), damp);
     cover(kSoil, soil);
+    cover(kScree, scree);
     coverAllSides(kRock, rock);
     cover(kSnow, snow);
     color *= (1.0 + patches * 0.5) / total;

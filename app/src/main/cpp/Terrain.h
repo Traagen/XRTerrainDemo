@@ -57,6 +57,8 @@ public:
     unsigned rows() const { return m_rows; }
     unsigned seed() const { return m_seed; }
     const std::vector<float>& heights() const { return m_heights; }
+    // The marks that the erosion left on every sample; see Erosion::describe. All 0 before it.
+    void describeGround(std::vector<uint32_t>& texels) const;
     float maxHeight() const;
     // Height at a position in metres from the corner, or 0 outside the terrain.
     float heightAt(float x, float y) const;

@@ -70,7 +70,7 @@ unsigned Terrain::rainCount() const {
 void Terrain::erode() {
     if (!m_erosion) {
         m_uneroded = m_heights;
-        m_erosion = std::make_unique<Erosion>(m_columns, m_rows, kUsualPeak * m_sizeScale * m_settings.height, m_seed);
+        m_erosion = std::make_unique<Erosion>(m_columns, m_rows, m_width / (m_columns - 1), kUsualPeak * m_sizeScale * m_settings.height, m_seed);
     }
     const auto start = std::chrono::steady_clock::now();
     do m_erosion->run(m_heights, m_rain++);
@@ -171,12 +171,17 @@ bool Terrain::apply(const GeneratorSettings& settings) {
         if (scale != 1) {
             for (float& h : m_heights) h *= scale;
             for (float& h : m_uneroded) h *= scale;
-            if (m_erosion) m_erosion = std::make_unique<Erosion>(m_columns, m_rows, kUsualPeak * m_sizeScale * settings.height, m_seed);
+            if (m_erosion) m_erosion->rescale(scale);
         }
     } else {
         restart();
     }
     return growing();
+}
+
+void Terrain::describeGround(std::vector<uint32_t>& texels) const {
+    if (m_erosion) m_erosion->describe(texels);
+    else texels.assign(m_heights.size(), 0);
 }
 
 float Terrain::maxHeight() const { return *std::max_element(m_heights.begin(), m_heights.end()); }
