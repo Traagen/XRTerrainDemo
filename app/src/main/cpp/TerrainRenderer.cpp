@@ -28,9 +28,19 @@ void barrier(VkCommandBuffer cmd, VkImage image, VkImageSubresourceRange range, 
 
 }
 
-TerrainRenderer::TerrainRenderer(const VulkanContext& vk, AAssetManager* assets, VkRenderPass renderPass,
+Mat4 terrainToWorld(const XrPosef& pose, const Terrain& terrain) {
+    Mat4 m;
+    m.m[5] = 0; m.m[6] = -1;
+    m.m[9] = 1; m.m[10] = 0;
+    m.m[12] = -terrain.width() / 2;
+    m.m[14] = terrain.depth() / 2;
+    return fromPose(pose) * m;
+}
+
+TerrainRenderer::TerrainRenderer(const VulkanContext& vk, const std::vector<uint8_t>& diffuse, VkRenderPass renderPass,
                                  VkSampleCountFlagBits samples, VkDescriptorSetLayout depthLayout) : m_vk(vk) {
-    loadDiffuse(assets);
+    loadDiffuse(diffuse);
+    m_scale = vk.createMappedBuffer(sizeof(float), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     createDescriptors();
     createPipeline(renderPass, samples, depthLayout);
 }
@@ -43,6 +53,7 @@ TerrainRenderer::~TerrainRenderer() {
     vkDestroySampler(m_vk.device, m_heightSampler, nullptr);
     vkDestroySampler(m_vk.device, m_diffuseSampler, nullptr);
     m_vk.destroy(m_diffuse);
+    m_vk.destroy(m_scale);
     destroyTerrain();
 }
 
@@ -59,6 +70,7 @@ void TerrainRenderer::setTerrain(const Terrain& terrain) {
     createGrid(terrain);
     createHeightmap(terrain);
     bindImage(0, m_heightSampler, m_heightmap.view);
+    *static_cast<float*>(m_scale.mapped) = 1 / terrain.sizeScale();
 }
 
 void TerrainRenderer::bindImage(uint32_t binding, VkSampler sampler, VkImageView view) const {
@@ -117,14 +129,12 @@ void TerrainRenderer::upload(VkCommandBuffer cmd, uint32_t frame, const Terrain&
 }
 
 // terrainDiffuse.dds is an uncompressed RGBA8 texture array with no mips, so generate those here.
-void TerrainRenderer::loadDiffuse(AAssetManager* assets) {
+void TerrainRenderer::loadDiffuse(const std::vector<uint8_t>& file) {
     constexpr size_t kHeaderSize = 148;  // magic + DDS_HEADER + DDS_HEADER_DXT10
     constexpr uint32_t kDxgiR8G8B8A8Unorm = 28;
-    AAsset* asset = AAssetManager_open(assets, "terrainDiffuse.dds", AASSET_MODE_BUFFER);
-    if (!asset) FATAL("terrainDiffuse.dds is missing");
-    const auto* bytes = static_cast<const uint8_t*>(AAsset_getBuffer(asset));
-    const size_t length = AAsset_getLength(asset);
-    if (!bytes || length < kHeaderSize) FATAL("terrainDiffuse.dds is unreadable");
+    const uint8_t* bytes = file.data();
+    const size_t length = file.size();
+    if (length < kHeaderSize) FATAL("terrainDiffuse.dds is unreadable");
     auto field = [&](size_t offset) { uint32_t v; memcpy(&v, bytes + offset, 4); return v; };
     const uint32_t height = field(12), width = field(16), fileMips = std::max(field(28), 1u), layers = field(140);
     const size_t size = size_t(width) * height * layers * 4;
@@ -134,7 +144,6 @@ void TerrainRenderer::loadDiffuse(AAssetManager* assets) {
 
     Buffer staging = m_vk.createMappedBuffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
     memcpy(staging.mapped, bytes + kHeaderSize, size);
-    AAsset_close(asset);
 
     uint32_t mips = 1;
     while (std::max(width, height) >> mips) ++mips;
@@ -188,17 +197,19 @@ void TerrainRenderer::createDescriptors() {
 
     const VkDescriptorSetLayoutBinding bindings[] = {
         {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-        {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
+        {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
     VkDescriptorSetLayoutCreateInfo layout{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     layout.bindingCount = std::size(bindings);
     layout.pBindings = bindings;
     VK_CHECK(vkCreateDescriptorSetLayout(m_vk.device, &layout, nullptr, &m_setLayout));
 
-    const VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * kFramesInFlight};
+    const VkDescriptorPoolSize poolSizes[] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * kFramesInFlight},
+                                              {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFramesInFlight}};
     VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pool.maxSets = kFramesInFlight;
-    pool.poolSizeCount = 1;
-    pool.pPoolSizes = &poolSize;
+    pool.poolSizeCount = uint32_t(std::size(poolSizes));
+    pool.pPoolSizes = poolSizes;
     VK_CHECK(vkCreateDescriptorPool(m_vk.device, &pool, nullptr, &m_descriptorPool));
     VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     alloc.descriptorPool = m_descriptorPool;
@@ -208,6 +219,16 @@ void TerrainRenderer::createDescriptors() {
     alloc.pSetLayouts = layouts.data();
     VK_CHECK(vkAllocateDescriptorSets(m_vk.device, &alloc, m_sets.data()));
     bindImage(1, m_diffuseSampler, m_diffuse.view);
+    const VkDescriptorBufferInfo scale{m_scale.handle, 0, VK_WHOLE_SIZE};
+    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.dstBinding = 2;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    write.pBufferInfo = &scale;
+    for (VkDescriptorSet set : m_sets) {
+        write.dstSet = set;
+        vkUpdateDescriptorSets(m_vk.device, 1, &write, 0, nullptr);
+    }
 }
 
 void TerrainRenderer::createPipeline(VkRenderPass renderPass, VkSampleCountFlagBits samples, VkDescriptorSetLayout depthLayout) {

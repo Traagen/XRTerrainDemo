@@ -5,6 +5,9 @@
 layout(set = 0, binding = 0) uniform sampler2D heightmap;
 layout(set = 0, binding = 1) uniform sampler2DArray diffuseMaps;
 
+// Makes heights comparable with those of the original demo, whatever the size of the terrain.
+layout(set = 0, binding = 2) uniform Scale { float heightScale; };
+
 layout(location = 0) in vec2 inUv;
 layout(location = 1) in float inHeight;
 layout(location = 2) in float inVisibility;
@@ -44,7 +47,7 @@ vec3 bySlope(float slope, float height) {
     return layers[2].rgb;
 }
 
-float heightAt(vec2 offset) { return textureLod(heightmap, inUv + offset, 0.0).r * 50.0; }
+float heightAt(vec2 offset) { return textureLod(heightmap, inUv + offset, 0.0).r * heightScale * 50.0; }
 
 // Sobel filter over the heightmap.
 vec3 estimateNormal() {
@@ -64,7 +67,7 @@ vec3 srgbToLinear(vec3 c) {
 void main() {
     for (int i = 0; i < 4; ++i) layers[i] = texture(diffuseMaps, vec3(inUv * 10.0, i));
     vec3 normal = estimateNormal();
-    vec3 color = bySlope(acos(clamp(normal.z, -1.0, 1.0)), inHeight);
+    vec3 color = bySlope(acos(clamp(normal.z, -1.0, 1.0)), inHeight * heightScale);
     vec3 toLight = normalize(vec3(-1.0, 0.5, 1.0));
     float diffuse = clamp(dot(normal, toLight), 0.0, 1.0);
     // Premultiplied alpha. Black is see-through on an additive display.

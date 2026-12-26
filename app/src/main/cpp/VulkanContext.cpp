@@ -24,34 +24,25 @@ VkBool32 VKAPI_PTR onValidationMessage(VkDebugUtilsMessageSeverityFlagBitsEXT, V
 #endif
 }
 
-VulkanContext::VulkanContext(XrInstance xr, XrSystemId system) {
-    // OpenXR requires this call before the graphics device is created.
-    XrGraphicsRequirementsVulkan2KHR requirements{XR_TYPE_GRAPHICS_REQUIREMENTS_VULKAN2_KHR};
-    XR_CHECK(xrFunction<PFN_xrGetVulkanGraphicsRequirements2KHR>(xr, "xrGetVulkanGraphicsRequirements2KHR")(xr, system, &requirements));
-
+VulkanContext::VulkanContext(VulkanPlatform& platform) {
     VkApplicationInfo appInfo{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     appInfo.pApplicationName = "XRTerrainDemo";
     appInfo.apiVersion = VK_API_VERSION_1_1;
     VkInstanceCreateInfo instanceInfo{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     instanceInfo.pApplicationInfo = &appInfo;
+    std::vector<const char*> extensions = platform.instanceExtensions;
 #ifndef NDEBUG
-    const char* debugExtension = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
     const bool validate = validationLayerAvailable();
     if (validate) {
         instanceInfo.enabledLayerCount = 1;
         instanceInfo.ppEnabledLayerNames = &kValidationLayer;
-        instanceInfo.enabledExtensionCount = 1;
-        instanceInfo.ppEnabledExtensionNames = &debugExtension;
+        extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     }
-    LOGI("Vulkan validation %s", validate ? "on" : "off (layer not packaged)");
+    LOGI("Vulkan validation %s", validate ? "on" : "off (layer not found)");
 #endif
-    XrVulkanInstanceCreateInfoKHR xrInstanceInfo{XR_TYPE_VULKAN_INSTANCE_CREATE_INFO_KHR};
-    xrInstanceInfo.systemId = system;
-    xrInstanceInfo.pfnGetInstanceProcAddr = vkGetInstanceProcAddr;
-    xrInstanceInfo.vulkanCreateInfo = &instanceInfo;
-    VkResult vkResult = VK_SUCCESS;
-    XR_CHECK(xrFunction<PFN_xrCreateVulkanInstanceKHR>(xr, "xrCreateVulkanInstanceKHR")(xr, &xrInstanceInfo, &instance, &vkResult));
-    VK_CHECK(vkResult);
+    instanceInfo.enabledExtensionCount = uint32_t(extensions.size());
+    instanceInfo.ppEnabledExtensionNames = extensions.data();
+    instance = platform.createInstance(instanceInfo);
 
 #ifndef NDEBUG
     if (validate) {
@@ -64,10 +55,7 @@ VulkanContext::VulkanContext(XrInstance xr, XrSystemId system) {
     }
 #endif
 
-    XrVulkanGraphicsDeviceGetInfoKHR deviceGetInfo{XR_TYPE_VULKAN_GRAPHICS_DEVICE_GET_INFO_KHR};
-    deviceGetInfo.systemId = system;
-    deviceGetInfo.vulkanInstance = instance;
-    XR_CHECK(xrFunction<PFN_xrGetVulkanGraphicsDevice2KHR>(xr, "xrGetVulkanGraphicsDevice2KHR")(xr, &deviceGetInfo, &physicalDevice));
+    physicalDevice = platform.choosePhysicalDevice(instance);
 
     uint32_t familyCount = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &familyCount, nullptr);
@@ -90,13 +78,9 @@ VulkanContext::VulkanContext(XrInstance xr, XrSystemId system) {
     deviceInfo.queueCreateInfoCount = 1;
     deviceInfo.pQueueCreateInfos = &queueInfo;
     deviceInfo.pEnabledFeatures = &features;
-    XrVulkanDeviceCreateInfoKHR xrDeviceInfo{XR_TYPE_VULKAN_DEVICE_CREATE_INFO_KHR};
-    xrDeviceInfo.systemId = system;
-    xrDeviceInfo.pfnGetInstanceProcAddr = vkGetInstanceProcAddr;
-    xrDeviceInfo.vulkanPhysicalDevice = physicalDevice;
-    xrDeviceInfo.vulkanCreateInfo = &deviceInfo;
-    XR_CHECK(xrFunction<PFN_xrCreateVulkanDeviceKHR>(xr, "xrCreateVulkanDeviceKHR")(xr, &xrDeviceInfo, &device, &vkResult));
-    VK_CHECK(vkResult);
+    deviceInfo.enabledExtensionCount = uint32_t(platform.deviceExtensions.size());
+    deviceInfo.ppEnabledExtensionNames = platform.deviceExtensions.data();
+    device = platform.createDevice(physicalDevice, deviceInfo);
     vkGetDeviceQueue(device, queueFamily, 0, &queue);
 
     VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
@@ -262,4 +246,57 @@ VkPipeline VulkanContext::createPipeline(const PipelineDesc& d) const {
     VK_CHECK(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline));
     for (auto& stage : stages) vkDestroyShaderModule(device, stage.module, nullptr);
     return pipeline;
+}
+
+VkRenderPass VulkanContext::createRenderPass(VkFormat color, VkSampleCountFlagBits samples, uint32_t viewMask, VkImageLayout finalLayout) const {
+    VkAttachmentDescription attachments[3]{};
+    attachments[0].format = color;  // multisampled colour, kept in tile memory
+    attachments[0].samples = samples;
+    attachments[0].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    attachments[0].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    attachments[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    attachments[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    attachments[0].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    attachments[1] = attachments[0];
+    attachments[1].format = kDepthFormat;
+    attachments[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    attachments[2] = attachments[0];  // swapchain image the colour resolves into
+    attachments[2].samples = VK_SAMPLE_COUNT_1_BIT;
+    attachments[2].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    attachments[2].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    attachments[2].finalLayout = finalLayout;
+
+    const VkAttachmentReference colorReference{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    const VkAttachmentReference depthReference{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+    const VkAttachmentReference resolveReference{2, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription subpass{};
+    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    subpass.colorAttachmentCount = 1;
+    subpass.pColorAttachments = &colorReference;
+    subpass.pResolveAttachments = &resolveReference;
+    subpass.pDepthStencilAttachment = &depthReference;
+
+    // Frames in flight share the multisampled images, so each waits for the last to finish with them.
+    VkSubpassDependency dependency{};
+    dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
+    dependency.srcStageMask = dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+    dependency.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    dependency.dstAccessMask = dependency.srcAccessMask | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+
+    VkRenderPassMultiviewCreateInfo multiview{VK_STRUCTURE_TYPE_RENDER_PASS_MULTIVIEW_CREATE_INFO};
+    multiview.subpassCount = 1;
+    multiview.pViewMasks = &viewMask;
+    multiview.correlationMaskCount = 1;
+    multiview.pCorrelationMasks = &viewMask;
+    VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, &multiview};
+    info.attachmentCount = 3;
+    info.pAttachments = attachments;
+    info.subpassCount = 1;
+    info.pSubpasses = &subpass;
+    info.dependencyCount = 1;
+    info.pDependencies = &dependency;
+    VkRenderPass renderPass = VK_NULL_HANDLE;
+    VK_CHECK(vkCreateRenderPass(device, &info, nullptr, &renderPass));
+    return renderPass;
 }

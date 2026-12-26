@@ -2,6 +2,7 @@
 #include "Common.h"
 #include "DepthSensor.h"
 #include "HandOccluder.h"
+#include "Hud.h"
 #include "LiveDepth.h"
 #include "OverlayRenderer.h"
 #include "SceneMesh.h"
@@ -47,11 +48,12 @@ private:
         float width = 0, depth = 0;
     };
 
-    enum class Target { None, Terrain, Surface };
+    enum class Target { None, Terrain, Surface, Panel };
     struct Aim {
         Target target = Target::None;
         XrVector3f origin{}, point{};
-        Placement placement;  // for Target::Surface
+        Placement placement;     // for Target::Surface
+        XrVector2f onPanel{};    // for Target::Panel
     };
 
     struct Hand {
@@ -70,13 +72,15 @@ private:
     void createSession();
     void createActions();
     void createSwapchain();
-    void createRenderPass();
     void createFramebuffers();
     void pollXrEvents();
     void onSessionState(XrSessionState state);
     void pollInput(XrTime displayTime);
     void updateAims(XrTime displayTime);
     void updateHand(Hand& hand, XrTime displayTime);
+    void updateHud();
+    Hud::Model hudModel();
+    std::vector<uint8_t> readAsset(const char* name) const;
     Aim findTarget(const Hand& hand, XrTime displayTime) const;
     void onAppCommand(int32_t command);
     void startSensing();
@@ -87,7 +91,7 @@ private:
     void chooseAnotherSurface();
     void setTerrain(float width, float depth, const XrPosef& pose);
     void updateSurfaces(XrTime displayTime);
-    Mat4 terrainToWorld() const;
+    Mat4 terrainToWorld() const { return ::terrainToWorld(m_terrainPose, *m_terrain); }
     LiveDepth::Base terrainBase() const;
     void buildOverlay(XrVector3f eye);
     void logInteractionProfiles();
@@ -141,6 +145,10 @@ private:
     XrPosef m_terrainPose{};             // centre of the terrain's base, +y up
     XrSpace m_terrainAnchor = XR_NULL_HANDLE;
     bool m_growing = false;
+    bool m_heightsChanged = false;
+    GeneratorSettings m_settings;
+    Hud m_hud;
+    bool m_showWireframe = false;        // of the room, while there is a terrain
 
     std::unique_ptr<LiveDepth> m_liveDepth;
     std::unique_ptr<TerrainRenderer> m_terrainRenderer;

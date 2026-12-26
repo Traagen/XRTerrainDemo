@@ -17,9 +17,9 @@ public:
     // Smoothed for display: they can stray from the cells by about the size of one.
     const std::vector<Outline>& outlines() const { return m_outlines; }
     bool contains(float x, float z) const;
-    // The largest rectangle around a point that stays inside the surface, with sides up to maxSize.
+    // The largest rectangle around a point that stays inside the surface, up to maxArea in square metres.
     // Empty (zero width) if the point is outside.
-    Rectangle fitRectangle(float x, float z, float maxSize) const;
+    Rectangle fitRectangle(float x, float z, float maxArea) const;
 
 private:
     bool cell(int column, int row) const {

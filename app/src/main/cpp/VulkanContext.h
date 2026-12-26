@@ -45,10 +45,22 @@ struct PipelineDesc {
     bool depthOnly = false;  // hides what is behind without drawing anything
 };
 
-// The Vulkan device picked by the OpenXR runtime, plus small allocation helpers.
+// How a platform creates Vulkan objects. OpenXR wants to do it itself, for example.
+class VulkanPlatform {
+public:
+    virtual ~VulkanPlatform() = default;
+    virtual VkInstance createInstance(const VkInstanceCreateInfo& info) = 0;
+    virtual VkPhysicalDevice choosePhysicalDevice(VkInstance instance) = 0;
+    virtual VkDevice createDevice(VkPhysicalDevice physicalDevice, const VkDeviceCreateInfo& info) = 0;
+    std::vector<const char*> instanceExtensions, deviceExtensions;
+};
+
+constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
+
+// The Vulkan device, plus small allocation helpers.
 class VulkanContext {
 public:
-    VulkanContext(XrInstance xr, XrSystemId system);
+    explicit VulkanContext(VulkanPlatform& platform);
     ~VulkanContext();
     VulkanContext(const VulkanContext&) = delete;
     VulkanContext& operator=(const VulkanContext&) = delete;
@@ -56,6 +68,9 @@ public:
     Buffer createMappedBuffer(VkDeviceSize size, VkBufferUsageFlags usage) const;
     Image createImage(const ImageDesc& desc) const;
     VkPipeline createPipeline(const PipelineDesc& desc) const;
+    // Draws to multisampled colour and depth, then resolves into a third attachment that ends up in
+    // the given layout. Each bit of the mask is a layer that is drawn at the same time.
+    VkRenderPass createRenderPass(VkFormat color, VkSampleCountFlagBits samples, uint32_t viewMask, VkImageLayout finalLayout) const;
     void destroy(Buffer& buffer) const;
     void destroy(Image& image) const;
     // Records and submits commands, then waits for them. For loading only.

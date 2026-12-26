@@ -1,10 +1,20 @@
 #include "Terrain.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 namespace {
-constexpr unsigned kIterations = 500;
-constexpr float kSamplesPerMetre = 100.0f;
+constexpr float kPi = 3.14159265f;
+constexpr float kAmplitude = 0.005f;  // metres that the largest faults move the ground, for a side of kUsualSide
+// Terrains with a shorter side of about this looked right with the original's fixed values. Others
+// are scaled to match: their height with their shorter side, and their samples to a similar number.
+constexpr float kUsualSide = 1.75f;
+constexpr float kMaxSpacing = 0.01f, kSamplesAcross = 150, kSmallGrid = 40'000;
+constexpr float kFrameBudget = 0.004f;  // seconds for extra steps
+
+float spacing(float width, float depth) {
+    return std::min(kMaxSpacing, std::max(std::min(width, depth) / kSamplesAcross, std::sqrt(width * depth / kSmallGrid)));
+}
 
 struct Hit { float x, y, along, alongOther; };
 
@@ -20,24 +30,53 @@ bool intersect(float x1, float y1, float x2, float y2, float x3, float y3, float
 }
 }
 
-Terrain::Terrain(float widthMetres, float depthMetres)
-    : m_width(widthMetres), m_depth(depthMetres),
-      m_columns(unsigned(std::lround(widthMetres * kSamplesPerMetre)) + 1),
-      m_rows(unsigned(std::lround(depthMetres * kSamplesPerMetre)) + 1),
-      m_heights(size_t(m_columns) * m_rows, 0.0f),
-      m_random(std::random_device{}()) {}
+Terrain::Terrain(float widthMetres, float depthMetres, const GeneratorSettings& settings, unsigned seed)
+    : m_width(widthMetres), m_depth(depthMetres), m_sizeScale(std::min(widthMetres, depthMetres) / kUsualSide),
+      m_columns(unsigned(std::lround(widthMetres / spacing(widthMetres, depthMetres))) + 1),
+      m_rows(unsigned(std::lround(depthMetres / spacing(widthMetres, depthMetres))) + 1),
+      m_settings(settings), m_heights(size_t(m_columns) * m_rows, 0.0f), m_seed(seed) {}
 
 bool Terrain::update() {
-    if (m_iteration >= kIterations) return false;
-    iterateFaultFormation(0.005f);
-    smooth(0.1f);
-    ++m_iteration;
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < int(m_settings.speed); ++i) {
+        if (i > 0 && std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count() > kFrameBudget) break;
+        if (m_iteration >= unsigned(m_settings.steps)) return i > 0;
+        step();
+    }
     return true;
 }
 
+void Terrain::step() {
+    // Every step has its own random numbers, so that it keeps them when a setting changes how many are used.
+    std::seed_seq seed{m_seed, m_iteration};
+    m_random.seed(seed);
+    iterateFaultFormation(kAmplitude * m_sizeScale * m_settings.height);
+    smooth(m_settings.smoothing);
+    ++m_iteration;
+}
+
 void Terrain::reset() {
+    m_seed = std::random_device{}();
     std::fill(m_heights.begin(), m_heights.end(), 0.0f);
     m_iteration = 0;
+}
+
+bool Terrain::apply(const GeneratorSettings& settings) {
+    // The whole process is proportional to the height of the faults, so scaling the result is the same.
+    const float scale = settings.height / m_settings.height;
+    GeneratorSettings before = m_settings;
+    before.height = settings.height;
+    before.speed = settings.speed;
+    // Fewer or more steps only matter from here on, unless there are already too many.
+    if (m_iteration <= unsigned(settings.steps)) before.steps = settings.steps;
+    m_settings = settings;
+    if (before == settings) {
+        for (float& h : m_heights) h *= scale;
+    } else {
+        std::fill(m_heights.begin(), m_heights.end(), 0.0f);
+        m_iteration = 0;
+    }
+    return m_iteration < unsigned(m_settings.steps);
 }
 
 float Terrain::maxHeight() const { return *std::max_element(m_heights.begin(), m_heights.end()); }
@@ -49,11 +88,13 @@ float Terrain::heightAt(float x, float y) const {
 }
 
 // Each fault starts on its parent's line and runs until it meets the border or an older fault.
-void Terrain::buildFaultTree(FaultTree& tree) {
+void Terrain::buildFaultTree() {
+    auto& tree = m_faults;
+    tree.resize((size_t(1) << int(m_settings.levels)) - 1);
     const float right = float(m_columns - 1), top = float(m_rows - 1);
     std::uniform_real_distribution<float> distX(0, right), distY(0, top);
     std::uniform_real_distribution<float> distAlong(0.25f, 0.75f);
-    std::uniform_real_distribution<float> distAngle(-float(M_PI) / 4, float(M_PI) / 4);
+    std::uniform_real_distribution<float> distAngle(-m_settings.spread * kPi / 180, m_settings.spread * kPi / 180);
 
     tree[0].start = {distX(m_random), distY(m_random)};
     tree[0].end = {distX(m_random), distY(m_random)};
@@ -65,7 +106,7 @@ void Terrain::buildFaultTree(FaultTree& tree) {
         const float t = distAlong(m_random);
         const float x = parent.start.x + t * dx, y = parent.start.y + t * dy;
 
-        // Head away from the parent, within 45 degrees of perpendicular.
+        // Head away from the parent, roughly perpendicular.
         const float side = (i & 1) ? 1.0f : -1.0f;  // odd indices are left children
         const float lx = -dy * side, ly = dx * side;
         const float theta = distAngle(m_random);
@@ -91,23 +132,29 @@ void Terrain::buildFaultTree(FaultTree& tree) {
 }
 
 void Terrain::iterateFaultFormation(float amplitude) {
-    FaultTree tree;
-    buildFaultTree(tree);
+    buildFaultTree();
+    const int levels = int(m_settings.levels);
+    const float w2 = m_columns / 2.0f, h2 = m_rows / 2.0f;
 
     // The edges stay at zero so that the terrain meets the surface it sits on.
-    for (unsigned y = 1; y + 1 < m_rows; ++y)
+    for (unsigned y = 1; y + 1 < m_rows; ++y) {
+        const float acrossY = 1 - std::abs(h2 - y) / h2;
         for (unsigned x = 1; x + 1 < m_columns; ++x) {
-            unsigned node = 0;
+            size_t node = 0;
             float amp = amplitude, h = 0;
-            for (unsigned d = 0; d < kTreeDepth; ++d, amp /= 2) {
-                const Fault& f = tree[node];
+            for (int d = 0; d < levels; ++d, amp *= m_settings.detail) {
+                const Fault& f = m_faults[node];
                 const bool right = (x - f.start.x) * (f.end.y - f.start.y) - (f.end.x - f.start.x) * (y - f.start.y) > 0;
                 h += right ? amp : -amp;
                 node = 2 * node + (right ? 2 : 1);
             }
-            float& height = m_heights[y * m_columns + x];
-            height = std::max(0.0f, height + h * edgeFalloff(float(x), float(y)));
+            // 0 at the border, rising to 1 in the middle.
+            const float acrossX = 1 - std::abs(w2 - x) / w2;
+            const float falloff = std::min(acrossX * acrossY * m_settings.edge, 1.0f);
+            float& height = m_heights[size_t(y) * m_columns + x];
+            height = std::max(0.0f, height + h * falloff);
         }
+    }
 }
 
 // Erosion: a low-pass filter run in both directions along every row, then every column.
@@ -129,11 +176,4 @@ void Terrain::smooth(float filter) {
         pass(x, w, m_rows - 2);
         pass(x + w * (m_rows - 1), -w, m_rows - 2);
     }
-}
-
-// 0 at the border, rising to 1 in the middle.
-float Terrain::edgeFalloff(float x, float y) const {
-    const float w2 = m_columns / 2.0f, h2 = m_rows / 2.0f;
-    const float dx = 1 - std::abs(w2 - x) / w2, dy = 1 - std::abs(h2 - y) / h2;
-    return std::min(dx * dy * 4.0f, 1.0f);
 }

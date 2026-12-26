@@ -103,7 +103,7 @@ void Surface::findOutlines() {
         }
 }
 
-Surface::Rectangle Surface::fitRectangle(float x, float z, float maxSize) const {
+Surface::Rectangle Surface::fitRectangle(float x, float z, float maxArea) const {
     const int column = int(std::floor((x - m_left) / kCell)), row = int(std::floor((z - m_top) / kCell));
     if (!cell(column, row)) return {};
 
@@ -125,21 +125,32 @@ Surface::Rectangle Surface::fitRectangle(float x, float z, float maxSize) const 
     };
     const std::vector<Span> up = spans(-1), down = spans(1);
 
-    const int limit = std::max(1, int(maxSize / kCell));
-    // Shrinks a range to the limit, keeping it as centred on the point as the range allows.
-    auto clampRange = [&](int low, int high, int at) {
+    // How long a side can be beside another. Only the longer one gives way if the area is too large,
+    // until they are equal.
+    const float maxCells = maxArea / (kCell * kCell);
+    auto limitBeside = [&](int other) { return std::max(1, int(std::max(std::sqrt(maxCells), maxCells / other))); };
+    // Shrinks a range to a limit, keeping it as centred on the point as the range allows.
+    auto clampRange = [](int low, int high, int at, int limit) {
         if (high - low + 1 <= limit) return std::pair{low, high};
         const int start = std::clamp(at - limit / 2, low, high - limit + 1);
         return std::pair{start, start + limit - 1};
     };
     Rectangle best;
+    float bestScore = 0;
     for (const Span& u : up)
         for (const Span& d : down) {
-            const auto [left, right] = clampRange(std::max(u.left, d.left), std::min(u.right, d.right), column);
-            const auto [top, bottom] = clampRange(u.row, d.row, row);
+            const int l = std::max(u.left, d.left), r = std::min(u.right, d.right);
+            const auto [left, right] = clampRange(l, r, column, limitBeside(d.row - u.row + 1));
+            const auto [top, bottom] = clampRange(u.row, d.row, row, limitBeside(right - left + 1));
             const float width = (right - left + 1) * kCell, depth = (bottom - top + 1) * kCell;
-            if (width * depth > best.width * best.depth)
-                best = {m_left + left * kCell + width / 2, m_top + top * kCell + depth / 2, width, depth};
+            const float centreX = m_left + left * kCell + width / 2, centreZ = m_top + top * kCell + depth / 2;
+            // Many rectangles come close to the limit, so prefer the squarest of those, and then
+            // the one that is best centred on the point.
+            const float score = std::min(width * depth, 0.95f * maxArea) + 0.01f * std::min(width, depth) - 0.001f * std::hypot(centreX - x, centreZ - z);
+            if (score > bestScore) {
+                bestScore = score;
+                best = {centreX, centreZ, width, depth};
+            }
         }
     return best;
 }

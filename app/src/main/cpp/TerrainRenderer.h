@@ -2,13 +2,18 @@
 #include "Terrain.h"
 #include "VulkanContext.h"
 #include "XrMath.h"
-#include <android/asset_manager.h>
 #include <array>
+#include <cstdint>
+#include <vector>
+
+// Terrain space is z up with its origin at a corner. The pose is y up, at the centre of the base.
+Mat4 terrainToWorld(const XrPosef& pose, const Terrain& terrain);
 
 // Draws a Terrain as a grid displaced in the vertex shader, to both eyes in one pass.
 class TerrainRenderer {
 public:
-    TerrainRenderer(const VulkanContext& vk, AAssetManager* assets, VkRenderPass renderPass,
+    // Takes the contents of terrainDiffuse.dds.
+    TerrainRenderer(const VulkanContext& vk, const std::vector<uint8_t>& diffuse, VkRenderPass renderPass,
                     VkSampleCountFlagBits samples, VkDescriptorSetLayout depthLayout);
     ~TerrainRenderer();
     TerrainRenderer(const TerrainRenderer&) = delete;
@@ -25,14 +30,14 @@ private:
     void destroyTerrain();
     void createGrid(const Terrain& terrain);
     void createHeightmap(const Terrain& terrain);
-    void loadDiffuse(AAssetManager* assets);
+    void loadDiffuse(const std::vector<uint8_t>& file);
     void createDescriptors();
     void bindImage(uint32_t binding, VkSampler sampler, VkImageView view) const;
     void createPipeline(VkRenderPass renderPass, VkSampleCountFlagBits samples, VkDescriptorSetLayout depthLayout);
 
     const VulkanContext& m_vk;
     uint32_t m_indexCount = 0;
-    Buffer m_vertices, m_indices;
+    Buffer m_vertices, m_indices, m_scale;
     std::array<Buffer, kFramesInFlight> m_staging;
     Image m_heightmap, m_diffuse;
     VkSampler m_heightSampler = VK_NULL_HANDLE, m_diffuseSampler = VK_NULL_HANDLE;

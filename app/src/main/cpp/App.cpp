@@ -1,6 +1,7 @@
 #include "App.h"
 #include "Permissions.h"
 #include "XrMath.h"
+#include "XrVulkanPlatform.h"
 #include <sys/system_properties.h>
 #include <algorithm>
 #include <chrono>
@@ -12,20 +13,17 @@
 namespace {
 constexpr auto kViewType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
 constexpr VkSampleCountFlagBits kSamples = VK_SAMPLE_COUNT_4_BIT;
-constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
 
 // Used only if the user doesn't allow surface detection: the terrain floats ahead of and
 // below the position their head was in at launch.
 constexpr float kFloatingWidth = 1.0f, kFloatingDepth = 0.75f;
 constexpr XrPosef kFloatingPose{{0, 0, 0, 1}, {0.0f, -0.45f, -1.2f}};
 
-// Larger surfaces get a terrain of this size, centred where the user points.
-constexpr float kMaxTerrainSize = 2.5f, kMinTerrainSize = 0.15f;
-
 // Actions take a deliberate gesture, so that typing or resting fingers don't set them off:
 // point at the target, pinch, and hold. Separate thresholds stop a loose pinch from flickering.
 constexpr float kPinchPress = 0.8f, kPinchRelease = 0.5f;
 constexpr XrDuration kPinchHold = 500'000'000;       // nanoseconds, to place or regrow the terrain
+constexpr XrDuration kPanelHold = 100'000'000;       // to press a button, which takes aim already
 constexpr XrDuration kReselectHold = 2'000'000'000;  // keep holding, to choose another surface
 // Only the hand aiming nearest to where the user looks is used, so that the other can rest. Its
 // target must be within the angle below, and the other hand must be nearer by the margin to take over.
@@ -54,11 +52,12 @@ std::pair<float, float> medianAndMax(std::vector<float> values) {
 
 App::App(android_app* app) : m_app(app) {
     createInstance();
-    m_vk = std::make_unique<VulkanContext>(m_instance, m_system);
+    XrVulkanPlatform platform(m_instance, m_system);
+    m_vk = std::make_unique<VulkanContext>(platform);
     createSession();
     createActions();
     createSwapchain();
-    createRenderPass();
+    m_renderPass = m_vk->createRenderPass(m_colorFormat, kSamples, 0b11, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);  // both eyes
     createFramebuffers();
 
     std::array<VkCommandBuffer, kFramesInFlight> commands;
@@ -74,8 +73,8 @@ App::App(android_app* app) : m_app(app) {
     }
 
     m_liveDepth = std::make_unique<LiveDepth>(*m_vk);
-    m_terrainRenderer = std::make_unique<TerrainRenderer>(*m_vk, app->activity->assetManager, m_renderPass, kSamples, m_liveDepth->setLayout());
-    m_overlay = std::make_unique<OverlayRenderer>(*m_vk, m_renderPass, kSamples);
+    m_terrainRenderer = std::make_unique<TerrainRenderer>(*m_vk, readAsset("terrainDiffuse.dds"), m_renderPass, kSamples, m_liveDepth->setLayout());
+    m_overlay = std::make_unique<OverlayRenderer>(*m_vk, readAsset("Roboto-Medium.ttf"), m_renderPass, kSamples);
     m_sceneMeshRenderer = std::make_unique<SceneMeshRenderer>(*m_vk, m_renderPass, kSamples, m_liveDepth->setLayout());
 
     app->userData = this;
@@ -109,6 +108,15 @@ App::~App() {
     m_vk.reset();
     xrDestroyInstance(m_instance);
     LOGI("Shut down");
+}
+
+std::vector<uint8_t> App::readAsset(const char* name) const {
+    AAsset* asset = AAssetManager_open(m_app->activity->assetManager, name, AASSET_MODE_BUFFER);
+    const auto* bytes = asset ? static_cast<const uint8_t*>(AAsset_getBuffer(asset)) : nullptr;
+    if (!bytes) FATAL("%s is missing", name);
+    std::vector<uint8_t> result(bytes, bytes + AAsset_getLength(asset));
+    AAsset_close(asset);
+    return result;
 }
 
 void App::createInstance() {
@@ -256,57 +264,6 @@ void App::createSwapchain() {
     LOGI("Swapchain %ux%u, format %d, blend mode %d", m_extent.width, m_extent.height, m_colorFormat, m_blendMode);
 }
 
-void App::createRenderPass() {
-    VkAttachmentDescription attachments[3]{};
-    attachments[0].format = m_colorFormat;  // multisampled colour, kept in tile memory
-    attachments[0].samples = kSamples;
-    attachments[0].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    attachments[0].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    attachments[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-    attachments[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    attachments[0].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    attachments[1] = attachments[0];
-    attachments[1].format = kDepthFormat;
-    attachments[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-    attachments[2] = attachments[0];  // swapchain image the colour resolves into
-    attachments[2].samples = VK_SAMPLE_COUNT_1_BIT;
-    attachments[2].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-    attachments[2].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-
-    const VkAttachmentReference color{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
-    const VkAttachmentReference depth{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
-    const VkAttachmentReference resolve{2, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
-    VkSubpassDescription subpass{};
-    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-    subpass.colorAttachmentCount = 1;
-    subpass.pColorAttachments = &color;
-    subpass.pResolveAttachments = &resolve;
-    subpass.pDepthStencilAttachment = &depth;
-
-    // Frames in flight share the multisampled images, so each waits for the last to finish with them.
-    VkSubpassDependency dependency{};
-    dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
-    dependency.srcStageMask = dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
-        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-    dependency.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-    dependency.dstAccessMask = dependency.srcAccessMask | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
-
-    const uint32_t bothEyes = 0b11;
-    VkRenderPassMultiviewCreateInfo multiview{VK_STRUCTURE_TYPE_RENDER_PASS_MULTIVIEW_CREATE_INFO};
-    multiview.subpassCount = 1;
-    multiview.pViewMasks = &bothEyes;
-    multiview.correlationMaskCount = 1;
-    multiview.pCorrelationMasks = &bothEyes;
-    VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, &multiview};
-    info.attachmentCount = 3;
-    info.pAttachments = attachments;
-    info.subpassCount = 1;
-    info.pSubpasses = &subpass;
-    info.dependencyCount = 1;
-    info.pDependencies = &dependency;
-    VK_CHECK(vkCreateRenderPass(m_vk->device, &info, nullptr, &m_renderPass));
-}
-
 void App::createFramebuffers() {
     ImageDesc desc{m_colorFormat, m_extent.width, m_extent.height};
     desc.layers = 2;
@@ -410,8 +367,44 @@ void App::pollInput(XrTime displayTime) {
     sync.activeActionSets = &active;
     XR_CHECK(xrSyncActions(m_session, &sync));  // without focus this succeeds and actions read as inactive
 
+    if (m_terrain) m_hud.layout(hudModel());
     updateAims(displayTime);
     for (Hand& hand : m_hands) updateHand(hand, displayTime);
+    updateHud();
+}
+
+Hud::Model App::hudModel() {
+    Hud::Model model;
+    model.settings = &m_settings;
+    model.terrain = m_terrain.get();
+    if (m_sceneMesh) model.wireframe = &m_showWireframe;
+    model.canChooseSurface = m_sceneMesh != nullptr;
+    return model;
+}
+
+// Passes the hand that points at the panel on to it, and does what it asks for.
+void App::updateHud() {
+    if (!m_terrain) return;
+    const Hand* pointing = nullptr;
+    for (const Hand& hand : m_hands)
+        if (hand.aim.target == Target::Panel) pointing = &hand;
+    const bool pressed = pointing && pointing->pinching && pointing->ready && pointing->held >= kPanelHold;
+    switch (m_hud.update(pointing ? std::optional(pointing->aim.onPanel) : std::nullopt, pressed, now())) {
+    case Hud::Action::Regrow:
+        LOGI("Regenerating terrain");
+        m_terrain->reset();
+        m_growing = true;
+        break;
+    case Hud::Action::ChooseSurface:
+        chooseAnotherSurface();
+        break;
+    case Hud::Action::Changed:
+        m_growing = m_terrain->apply(m_settings);
+        m_heightsChanged = true;
+        break;
+    case Hud::Action::None:
+        break;
+    }
 }
 
 // Finds what the hands point at, and picks the one in use.
@@ -470,6 +463,11 @@ void App::updateHand(Hand& hand, XrTime displayTime) {
         return;
     }
     if (!hand.ready) return;
+    if (hand.aim.target == Target::Panel) {
+        hand.used = true;  // the panel acts on it
+        if (!m_terrain) hand.aim.target = Target::None;
+        return;
+    }
     // The other hand may have placed or removed the terrain since this pinch began.
     const bool targetExists = hand.aim.target == Target::Terrain ? m_terrain != nullptr
                             : hand.aim.target == Target::Surface && m_terrain == nullptr;
@@ -502,6 +500,12 @@ App::Aim App::findTarget(const Hand& hand, XrTime displayTime) const {
     const XrVector3f forward = transformDirection(fromPose(location.pose), {0, 0, -1});
 
     if (m_terrain) {
+        if (const auto point = m_hud.hit(aim.origin, forward)) {
+            aim.target = Target::Panel;
+            aim.onPanel = *point;
+            aim.point = m_hud.toWorld(*point);
+            return aim;
+        }
         // Clip the ray to a box around the terrain, in terrain space.
         const Mat4 toTerrain = rigidInverse(terrainToWorld());
         const XrVector3f origin = transformPoint(toTerrain, aim.origin), direction = transformDirection(toTerrain, forward);
@@ -543,8 +547,8 @@ App::Aim App::findTarget(const Hand& hand, XrTime displayTime) const {
         // This surface hides any behind it, even if there is no room for a terrain here.
         nearest = t;
         aim.target = Target::None;
-        const Surface::Rectangle fit = surface.fitRectangle(hit.x, hit.z, kMaxTerrainSize);
-        if (fit.width < kMinTerrainSize || fit.depth < kMinTerrainSize) continue;
+        const Surface::Rectangle fit = surface.fitRectangle(hit.x, hit.z, Terrain::kMaxArea);
+        if (fit.width < Terrain::kMinSide || fit.depth < Terrain::kMinSide) continue;
         aim.target = Target::Surface;
         aim.point = aim.origin + forward * t;
         Placement& p = aim.placement;
@@ -690,7 +694,7 @@ void App::updateAnchor(XrTime displayTime) {
 }
 
 void App::setTerrain(float width, float depth, const XrPosef& pose) {
-    m_terrain = std::make_unique<Terrain>(width, depth);
+    m_terrain = std::make_unique<Terrain>(width, depth, m_settings);
     m_terrainRenderer->setTerrain(*m_terrain);
     m_terrainPose = pose;
     m_growing = true;
@@ -716,6 +720,8 @@ void App::placeFloatingTerrain() { setTerrain(kFloatingWidth, kFloatingDepth, kF
 void App::chooseAnotherSurface() {
     LOGI("Choosing another surface");
     m_terrain.reset();
+    m_hud.leave();
+    m_showWireframe = false;
     m_liveDepth->clear();
     m_growing = false;
     updateOccluderBase();
@@ -724,21 +730,15 @@ void App::chooseAnotherSurface() {
     m_lastMeshTime = 0;
 }
 
-// Terrain space is z up with its origin at a corner; m_terrainPose is y up at the centre.
-Mat4 App::terrainToWorld() const {
-    Mat4 m;
-    m.m[5] = 0; m.m[6] = -1;
-    m.m[9] = 1; m.m[10] = 0;
-    m.m[12] = -m_terrain->width() / 2;
-    m.m[14] = m_terrain->depth() / 2;
-    return fromPose(m_terrainPose) * m;
-}
-
 void App::buildOverlay(XrVector3f eye) {
     m_overlay->clear();
     if (!m_terrain)
         for (const Surface& s : m_surfaces)
             if (s.pose().position.y < eye.y) m_overlay->addOutline(s, 0.008f, kSurfaceEdge);  // higher ones can't be chosen
+    if (m_terrain) {
+        m_hud.standBeside(eye, m_terrainPose, m_terrain->width(), m_terrain->depth(), now());
+        m_hud.draw(*m_overlay);
+    }
 
     for (const Hand& hand : m_hands) {
         const Aim& aim = hand.aim;
@@ -752,7 +752,7 @@ void App::buildOverlay(XrVector3f eye) {
         const XrVector3f point = aim.point + normalize(eye - aim.point) * 0.02f;
         m_overlay->addLine(aim.origin, point, eye, 0.003f, kPointer);
         m_overlay->addRing(point, eye, 0.018f, 0.003f, 1, kPointer);
-        if (!hand.pinching) continue;
+        if (!hand.pinching || aim.target == Target::Panel) continue;
         if (!hand.used)
             m_overlay->addRing(point, eye, 0.028f, 0.007f, float(hand.held) / kPinchHold, kPreviewEdge);
         else if (m_sceneMesh)
@@ -828,9 +828,10 @@ bool App::renderViews(XrTime displayTime, std::array<XrCompositionLayerProjectio
 
     if (m_growing) {
         m_growing = m_terrain->update();
-        if (m_growing) m_terrainRenderer->upload(frame.cmd, m_frameIndex, *m_terrain);
-        else LOGI("Terrain finished, highest point %.3f m", m_terrain->maxHeight());
+        if (!m_growing) LOGI("Terrain finished, highest point %.3f m", m_terrain->maxHeight());
+        m_heightsChanged = true;
     }
+    if (m_terrain && std::exchange(m_heightsChanged, false)) m_terrainRenderer->upload(frame.cmd, m_frameIndex, *m_terrain);
 
     std::array<Mat4, 2> viewProjection;
     for (uint32_t eye = 0; eye < 2; ++eye) {
@@ -859,6 +860,7 @@ bool App::renderViews(XrTime displayTime, std::array<XrCompositionLayerProjectio
     // The real room goes first, so that its depth hides the parts of the terrain behind it.
     if (m_terrain) {
         updateLiveDepth(displayTime);
+        if (m_showWireframe) m_sceneMeshRenderer->drawWireframe(frame.cmd, m_frameIndex, viewProjection);
         m_sceneMeshRenderer->drawOccluder(frame.cmd, m_frameIndex, viewProjection, m_liveDepth->set(m_frameIndex));
     } else {
         m_sceneMeshRenderer->drawWireframe(frame.cmd, m_frameIndex, viewProjection);
