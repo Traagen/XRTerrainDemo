@@ -13,6 +13,9 @@ const uint32_t kFragmentShader[] = {
 
 struct Vertex { float x, y, u, v; };
 
+// Matches the uniform block in terrain.frag.
+struct Shading { float toSun[3], heightScale; };
+
 void barrier(VkCommandBuffer cmd, VkImage image, VkImageSubresourceRange range, VkImageLayout from, VkImageLayout to,
              VkPipelineStageFlags srcStage, VkAccessFlags srcAccess, VkPipelineStageFlags dstStage, VkAccessFlags dstAccess) {
     VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
@@ -40,7 +43,7 @@ Mat4 terrainToWorld(const XrPosef& pose, const Terrain& terrain) {
 TerrainRenderer::TerrainRenderer(const VulkanContext& vk, const std::vector<uint8_t>& diffuse, VkRenderPass renderPass,
                                  VkSampleCountFlagBits samples, VkDescriptorSetLayout depthLayout) : m_vk(vk) {
     loadDiffuse(diffuse);
-    m_scale = vk.createMappedBuffer(sizeof(float), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+    m_shading = vk.createMappedBuffer(sizeof(Shading), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     createDescriptors();
     createPipeline(renderPass, samples, depthLayout);
 }
@@ -50,15 +53,16 @@ TerrainRenderer::~TerrainRenderer() {
     vkDestroyPipelineLayout(m_vk.device, m_pipelineLayout, nullptr);
     vkDestroyDescriptorPool(m_vk.device, m_descriptorPool, nullptr);
     vkDestroyDescriptorSetLayout(m_vk.device, m_setLayout, nullptr);
-    vkDestroySampler(m_vk.device, m_heightSampler, nullptr);
+    vkDestroySampler(m_vk.device, m_mapSampler, nullptr);
     vkDestroySampler(m_vk.device, m_diffuseSampler, nullptr);
     m_vk.destroy(m_diffuse);
-    m_vk.destroy(m_scale);
+    m_vk.destroy(m_shading);
     destroyTerrain();
 }
 
 void TerrainRenderer::destroyTerrain() {
     m_vk.destroy(m_heightmap);
+    m_vk.destroy(m_light);
     for (auto& b : m_staging) m_vk.destroy(b);
     m_vk.destroy(m_vertices);
     m_vk.destroy(m_indices);
@@ -68,9 +72,11 @@ void TerrainRenderer::setTerrain(const Terrain& terrain) {
     VK_CHECK(vkQueueWaitIdle(m_vk.queue));  // earlier frames may still be drawing the old one
     destroyTerrain();
     createGrid(terrain);
-    createHeightmap(terrain);
-    bindImage(0, m_heightSampler, m_heightmap.view);
-    *static_cast<float*>(m_scale.mapped) = 1 / terrain.sizeScale();
+    createMaps(terrain);
+    bindImage(0, m_mapSampler, m_heightmap.view);
+    bindImage(3, m_mapSampler, m_light.view);
+    const auto& sun = TerrainLighting::kToSun;
+    *static_cast<Shading*>(m_shading.mapped) = {{sun[0], sun[1], sun[2]}, 1 / terrain.sizeScale()};
 }
 
 void TerrainRenderer::bindImage(uint32_t binding, VkSampler sampler, VkImageView view) const {
@@ -105,27 +111,38 @@ void TerrainRenderer::createGrid(const Terrain& t) {
         }
 }
 
-void TerrainRenderer::createHeightmap(const Terrain& t) {
+void TerrainRenderer::createMaps(const Terrain& t) {
     ImageDesc desc{VK_FORMAT_R32_SFLOAT, t.columns(), t.rows()};
     desc.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     m_heightmap = m_vk.createImage(desc);
-    for (auto& b : m_staging) b = m_vk.createMappedBuffer(t.heights().size() * sizeof(float), VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+    desc.format = VK_FORMAT_R8G8B8A8_UNORM;
+    m_light = m_vk.createImage(desc);
+    for (auto& b : m_staging) b = m_vk.createMappedBuffer(t.heights().size() * (sizeof(float) + sizeof(uint32_t)), VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
     m_vk.submitAndWait([&](VkCommandBuffer cmd) { upload(cmd, 0, t); });
 }
 
 void TerrainRenderer::upload(VkCommandBuffer cmd, uint32_t frame, const Terrain& t) {
-    memcpy(m_staging[frame].mapped, t.heights().data(), t.heights().size() * sizeof(float));
-    const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    const VkPipelineStageFlags shaders = VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-    // The whole image is replaced, so its old contents can be discarded.
-    barrier(cmd, m_heightmap.handle, range, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-            shaders, 0, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-    VkBufferImageCopy copy{};
-    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    copy.imageExtent = {t.columns(), t.rows(), 1};
-    vkCmdCopyBufferToImage(cmd, m_staging[frame].handle, m_heightmap.handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
-    barrier(cmd, m_heightmap.handle, range, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, shaders, VK_ACCESS_SHADER_READ_BIT);
+    m_lighting.bake(t, m_lightTexels);
+    auto* staging = static_cast<uint8_t*>(m_staging[frame].mapped);
+    VkDeviceSize offset = 0;
+    auto replace = [&](const Image& image, const void* texels, VkDeviceSize size) {
+        memcpy(staging + offset, texels, size);
+        const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        const VkPipelineStageFlags shaders = VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        // The whole image is replaced, so its old contents can be discarded.
+        barrier(cmd, image.handle, range, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                shaders, 0, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        VkBufferImageCopy copy{};
+        copy.bufferOffset = offset;
+        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.imageExtent = {t.columns(), t.rows(), 1};
+        vkCmdCopyBufferToImage(cmd, m_staging[frame].handle, image.handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+        barrier(cmd, image.handle, range, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, shaders, VK_ACCESS_SHADER_READ_BIT);
+        offset += size;
+    };
+    replace(m_heightmap, t.heights().data(), t.heights().size() * sizeof(float));
+    replace(m_light, m_lightTexels.data(), m_lightTexels.size() * sizeof(uint32_t));
 }
 
 // terrainDiffuse.dds is an uncompressed RGBA8 texture array with no mips, so generate those here.
@@ -147,7 +164,7 @@ void TerrainRenderer::loadDiffuse(const std::vector<uint8_t>& file) {
 
     uint32_t mips = 1;
     while (std::max(width, height) >> mips) ++mips;
-    ImageDesc desc{VK_FORMAT_R8G8B8A8_UNORM, width, height};
+    ImageDesc desc{VK_FORMAT_R8G8B8A8_SRGB, width, height};
     desc.layers = layers;
     desc.mips = mips;
     desc.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
@@ -187,7 +204,7 @@ void TerrainRenderer::createDescriptors() {
     VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
     sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    VK_CHECK(vkCreateSampler(m_vk.device, &sampler, nullptr, &m_heightSampler));
+    VK_CHECK(vkCreateSampler(m_vk.device, &sampler, nullptr, &m_mapSampler));
     sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
     sampler.addressModeU = sampler.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
     sampler.maxLod = VK_LOD_CLAMP_NONE;
@@ -198,13 +215,14 @@ void TerrainRenderer::createDescriptors() {
     const VkDescriptorSetLayoutBinding bindings[] = {
         {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
         {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-        {2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
+        {2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
     VkDescriptorSetLayoutCreateInfo layout{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     layout.bindingCount = std::size(bindings);
     layout.pBindings = bindings;
     VK_CHECK(vkCreateDescriptorSetLayout(m_vk.device, &layout, nullptr, &m_setLayout));
 
-    const VkDescriptorPoolSize poolSizes[] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * kFramesInFlight},
+    const VkDescriptorPoolSize poolSizes[] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 3 * kFramesInFlight},
                                               {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFramesInFlight}};
     VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pool.maxSets = kFramesInFlight;
@@ -219,12 +237,12 @@ void TerrainRenderer::createDescriptors() {
     alloc.pSetLayouts = layouts.data();
     VK_CHECK(vkAllocateDescriptorSets(m_vk.device, &alloc, m_sets.data()));
     bindImage(1, m_diffuseSampler, m_diffuse.view);
-    const VkDescriptorBufferInfo scale{m_scale.handle, 0, VK_WHOLE_SIZE};
+    const VkDescriptorBufferInfo shading{m_shading.handle, 0, VK_WHOLE_SIZE};
     VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
     write.dstBinding = 2;
     write.descriptorCount = 1;
     write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    write.pBufferInfo = &scale;
+    write.pBufferInfo = &shading;
     for (VkDescriptorSet set : m_sets) {
         write.dstSet = set;
         vkUpdateDescriptorSets(m_vk.device, 1, &write, 0, nullptr);

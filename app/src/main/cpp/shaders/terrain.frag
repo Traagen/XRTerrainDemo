@@ -1,12 +1,15 @@
 #version 450
-// Port of PixelShader.hlsl: blends four textures by height and slope.
+// Blends four textures by height and slope, as PixelShader.hlsl did. TerrainLighting works out the shadows.
 // Layers: 0 low ground, 1 low slopes, 2 mid height and cliffs, 3 peaks. Alpha holds a blend height.
 
-layout(set = 0, binding = 0) uniform sampler2D heightmap;
 layout(set = 0, binding = 1) uniform sampler2DArray diffuseMaps;
 
-// Makes heights comparable with those of the original demo, whatever the size of the terrain.
-layout(set = 0, binding = 2) uniform Scale { float heightScale; };
+layout(set = 0, binding = 2) uniform Shading {
+    vec3 toSun;
+    float heightScale;  // makes heights comparable with those of the original demo, whatever the size of the terrain
+};
+// Normal in xy, then how much of the sun and the sky each point can see.
+layout(set = 0, binding = 3) uniform sampler2D lightMap;
 
 layout(location = 0) in vec2 inUv;
 layout(location = 1) in float inHeight;
@@ -47,29 +50,22 @@ vec3 bySlope(float slope, float height) {
     return layers[2].rgb;
 }
 
-float heightAt(vec2 offset) { return textureLod(heightmap, inUv + offset, 0.0).r * heightScale * 50.0; }
-
-// Sobel filter over the heightmap.
-vec3 estimateNormal() {
-    const float o = 0.01;
-    float zb = heightAt(vec2(0, -o)), zc = heightAt(vec2(o, -o)), zd = heightAt(vec2(o, 0)), ze = heightAt(vec2(o, o));
-    float zf = heightAt(vec2(0, o)), zg = heightAt(vec2(-o, o)), zh = heightAt(vec2(-o, 0)), zi = heightAt(vec2(-o, -o));
-    return normalize(vec3(zg + 2.0 * zh + zi - zc - 2.0 * zd - ze,
-                          2.0 * zb + zc + zi - ze - 2.0 * zf - zg, 8.0));
-}
-
-// The original blended and lit gamma-encoded colours and wrote them out directly. The swapchain
-// is sRGB, which encodes on write, so decode here to end up with the same values on screen.
-vec3 srgbToLinear(vec3 c) {
-    return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
-}
+// Bright colours fade towards white instead of being cut off. Approximates the ACES film curve.
+vec3 toneMap(vec3 c) { return clamp(c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0); }
 
 void main() {
     for (int i = 0; i < 4; ++i) layers[i] = texture(diffuseMaps, vec3(inUv * 10.0, i));
-    vec3 normal = estimateNormal();
-    vec3 color = bySlope(acos(clamp(normal.z, -1.0, 1.0)), inHeight * heightScale);
-    vec3 toLight = normalize(vec3(-1.0, 0.5, 1.0));
-    float diffuse = clamp(dot(normal, toLight), 0.0, 1.0);
-    // Premultiplied alpha. Black is see-through on an additive display.
-    outColor = vec4(srgbToLinear(clamp(color * (diffuse + 0.1), 0.0, 1.0)) * inVisibility, inVisibility);
+    vec4 light = texture(lightMap, inUv);
+    vec3 normal = vec3(light.xy * 2.0 - 1.0, 0.0);
+    normal.z = sqrt(max(1.0 - dot(normal.xy, normal.xy), 0.01));
+    normal = normalize(normal);
+    vec3 color = bySlope(acos(normal.z), inHeight * heightScale);
+
+    const vec3 sunColor = vec3(1.50, 1.30, 1.02), skyColor = vec3(0.12, 0.165, 0.24);
+    vec3 sun = sunColor * max(dot(normal, toSun), 0.0) * light.z;
+    // Black is see-through on an additive display, so some light gets everywhere.
+    vec3 sky = skyColor * mix(0.25, 1.0, light.w);
+    // Sunlit ground lights up the slopes around it.
+    vec3 bounce = sunColor * 0.12 * color * (1.0 - light.w);
+    outColor = vec4(toneMap(color * (sun + sky + bounce)) * inVisibility, inVisibility);  // premultiplied alpha
 }

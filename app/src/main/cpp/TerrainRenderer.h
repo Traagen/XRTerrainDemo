@@ -1,5 +1,6 @@
 #pragma once
 #include "Terrain.h"
+#include "TerrainLighting.h"
 #include "VulkanContext.h"
 #include "XrMath.h"
 #include <array>
@@ -21,7 +22,7 @@ public:
 
     // Builds the grid for a terrain of a new size. Waits for the GPU, so expect a short hitch.
     void setTerrain(const Terrain& terrain);
-    // Copies the heights to the GPU. Call outside a render pass, once per changed frame.
+    // Lights the terrain and copies it to the GPU. Call outside a render pass, once per changed frame.
     void upload(VkCommandBuffer cmd, uint32_t frame, const Terrain& terrain);
     // The set comes from LiveDepth, and hides the terrain behind things that the room mesh lacks.
     void draw(VkCommandBuffer cmd, uint32_t frame, const std::array<Mat4, 2>& modelViewProjection, VkDescriptorSet depth) const;
@@ -29,7 +30,7 @@ public:
 private:
     void destroyTerrain();
     void createGrid(const Terrain& terrain);
-    void createHeightmap(const Terrain& terrain);
+    void createMaps(const Terrain& terrain);
     void loadDiffuse(const std::vector<uint8_t>& file);
     void createDescriptors();
     void bindImage(uint32_t binding, VkSampler sampler, VkImageView view) const;
@@ -37,10 +38,12 @@ private:
 
     const VulkanContext& m_vk;
     uint32_t m_indexCount = 0;
-    Buffer m_vertices, m_indices, m_scale;
+    Buffer m_vertices, m_indices, m_shading;
     std::array<Buffer, kFramesInFlight> m_staging;
-    Image m_heightmap, m_diffuse;
-    VkSampler m_heightSampler = VK_NULL_HANDLE, m_diffuseSampler = VK_NULL_HANDLE;
+    Image m_heightmap, m_light, m_diffuse;
+    TerrainLighting m_lighting;
+    std::vector<uint32_t> m_lightTexels;
+    VkSampler m_mapSampler = VK_NULL_HANDLE, m_diffuseSampler = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_setLayout = VK_NULL_HANDLE;
     VkDescriptorPool m_descriptorPool = VK_NULL_HANDLE;
     std::array<VkDescriptorSet, kFramesInFlight> m_sets{};

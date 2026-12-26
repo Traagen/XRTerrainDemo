@@ -30,12 +30,13 @@ add_custom_target(vulkan_lib DEPENDS ${VULKAN_LIB})
 add_executable(TerrainDemo WIN32
     main.cpp WindowsApp.cpp ${SPV_FILES}
     ${SHARED}/Hud.cpp ${SHARED}/OverlayRenderer.cpp ${SHARED}/SpectralNoise.cpp ${SHARED}/Surface.cpp ${SHARED}/Terrain.cpp
-    ${SHARED}/TerrainRenderer.cpp ${SHARED}/VulkanContext.cpp)
+    ${SHARED}/TerrainLighting.cpp ${SHARED}/TerrainRenderer.cpp ${SHARED}/VulkanContext.cpp)
 add_dependencies(TerrainDemo vulkan_lib)
 target_include_directories(TerrainDemo PRIVATE ${SHARED} ${SPV_DIR})
 target_include_directories(TerrainDemo SYSTEM PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/include)
 target_compile_definitions(TerrainDemo PRIVATE UNICODE _UNICODE VK_USE_PLATFORM_WIN32_KHR NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 target_compile_options(TerrainDemo PRIVATE /W4 /utf-8 /permissive-)
+set_source_files_properties(${SHARED}/TerrainLighting.cpp PROPERTIES COMPILE_OPTIONS /fp:fast)  # allows vector instructions
 target_link_libraries(TerrainDemo PRIVATE ${VULKAN_LIB} user32)
 
 foreach(ASSET terrainDiffuse.dds Roboto-Medium.ttf)
