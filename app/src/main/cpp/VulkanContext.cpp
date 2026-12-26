@@ -236,7 +236,7 @@ VkPipeline VulkanContext::createPipeline(const PipelineDesc& d) const {
     attachment.blendEnable = d.blend;  // premultiplied alpha
     attachment.srcColorBlendFactor = attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
     attachment.dstColorBlendFactor = attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-    attachment.colorWriteMask = 0xF;
+    attachment.colorWriteMask = d.depthOnly ? 0 : 0xF;
     VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     blend.attachmentCount = 1;
     blend.pAttachments = &attachment;

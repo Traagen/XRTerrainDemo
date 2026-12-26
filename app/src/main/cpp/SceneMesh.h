@@ -19,6 +19,12 @@ public:
         std::vector<uint32_t> indices;
     };
 
+    // How promptly the headset revises its mesh, for blocks whose shape changed. In seconds.
+    struct Timing {
+        std::vector<float> ages;  // from the headset's update to when we read it
+        std::vector<float> gaps;  // between the headset's updates of the same block
+    };
+
     SceneMesh(XrInstance instance, XrSystemId system, XrSession session);
     ~SceneMesh();
     SceneMesh(const SceneMesh&) = delete;
@@ -28,8 +34,7 @@ public:
     // Refreshes the mesh around a point. False if it could not be read, leaving the old one.
     bool update(XrSpace space, XrTime time, XrVector3f centre);
     const std::vector<Submesh>& submeshes() const { return m_submeshes; }
-    // Writes the mesh to a file for offline analysis.
-    void save(const char* path) const;
+    const Timing& timing() const { return m_timing; }  // of the last update
 
 private:
     XrSceneMeshingTrackerANDROID m_tracker = XR_NULL_HANDLE;
@@ -39,6 +44,7 @@ private:
     PFN_xrGetAllSubmeshStatesANDROID m_getStates;
     PFN_xrGetSubmeshDataANDROID m_getData;
     std::vector<Submesh> m_submeshes;
+    Timing m_timing;
     bool m_hasLabels = false;
     int m_lastState = -1;
 };

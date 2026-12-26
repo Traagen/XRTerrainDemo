@@ -58,13 +58,23 @@ void OverlayRenderer::addRectangle(const XrPosef& pose, float width, float depth
 
 void OverlayRenderer::addOutline(const Surface& surface, float width, Color color) {
     const Mat4 toWorld = fromPose(surface.pose());
-    for (const Surface::Edge& edge : surface.edges()) {
-        const XrVector3f a{edge.from.x, 0, edge.from.y}, b{edge.to.x, 0, edge.to.y};
-        const XrVector3f along = normalize(b - a) * (width / 2), side = cross({0, 1, 0}, along);
-        // Extended by half the width at each end to close the corners.
-        const XrVector3f from = a - along, to = b + along;
-        addQuad(transformPoint(toWorld, from - side), transformPoint(toWorld, from + side),
-                transformPoint(toWorld, to + side), transformPoint(toWorld, to - side), color, color);
+    std::vector<XrVector3f> inner, outer;
+    for (const Surface::Outline& loop : surface.outlines()) {
+        // Neighbouring segments share their end points, so that the line has no gaps or overlaps.
+        const size_t count = loop.size();
+        inner.clear();
+        outer.clear();
+        for (size_t i = 0; i < count; ++i) {
+            const XrVector2f before = loop[(i + count - 1) % count], p = loop[i], after = loop[(i + 1) % count];
+            const XrVector3f along = normalize({after.x - before.x, 0, after.y - before.y});
+            const XrVector3f side = cross({0, 1, 0}, along) * (width / 2);
+            inner.push_back(transformPoint(toWorld, XrVector3f{p.x, 0, p.y} - side));
+            outer.push_back(transformPoint(toWorld, XrVector3f{p.x, 0, p.y} + side));
+        }
+        for (size_t i = 0; i < count; ++i) {
+            const size_t next = (i + 1) % count;
+            addQuad(inner[i], outer[i], outer[next], inner[next], color, color);
+        }
     }
 }
 

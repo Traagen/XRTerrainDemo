@@ -2,6 +2,7 @@
 #include "Permissions.h"
 #include "XrMath.h"
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <ctime>
 #include <string>
@@ -30,7 +31,7 @@ constexpr XrDuration kReselectHold = 2'000'000'000;  // keep holding, to choose 
 constexpr float kMaxGazeAngle = 0.4f, kSwitchMargin = 0.09f;  // radians, about 23 and 5 degrees
 constexpr float kAimMargin = 0.15f;  // metres around the terrain that still count as pointing at it
 constexpr uint32_t kMaxPermissionRequests = 5;
-constexpr double kMeshInterval = 1.0, kMeshLogInterval = 10.0;  // seconds
+constexpr double kMeshInterval = 0.5, kMeshLogInterval = 10.0;  // seconds
 
 constexpr Color kSurfaceEdge{0.1f, 0.4f, 1.0f, 0.8f};
 constexpr Color kPreviewFill{0.1f, 0.6f, 0.2f, 0.3f}, kPreviewEdge{0.4f, 1.0f, 0.5f, 1.0f};
@@ -40,6 +41,12 @@ double now() {
     timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return t.tv_sec + t.tv_nsec * 1e-9;
+}
+
+std::pair<float, float> medianAndMax(std::vector<float> values) {
+    if (values.empty()) return {0, 0};
+    std::sort(values.begin(), values.end());
+    return {values[values.size() / 2], values.back()};
 }
 }
 
@@ -79,6 +86,7 @@ App::~App() {
     m_terrainRenderer.reset();
     m_overlay.reset();
     m_sceneMeshRenderer.reset();
+    if (m_scan.valid()) m_scan.wait();
     m_sceneMesh.reset();
     if (m_terrainAnchor) xrDestroySpace(m_terrainAnchor);
     for (auto& f : m_frames) vkDestroyFence(m_vk->device, f.fence, nullptr);
@@ -566,29 +574,55 @@ void App::startSensing() {
     requestPermission(m_app->activity, SceneMesh::kPermission);
 }
 
+// Reads the room and finds surfaces in the background, because that can take longer than a frame.
 void App::updateSurfaces(XrTime displayTime) {
-    const double start = now();
-    if (!m_sceneMesh || m_terrain || start - m_lastMeshTime < kMeshInterval) return;
-    m_lastMeshTime = start;
+    const double time = now();
+    if (m_scan.valid()) {
+        if (m_scan.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        Scan scan = m_scan.get();
+        if (!scan.valid) return;
+        m_sceneMeshRenderer->setTriangles(std::move(scan.triangles));
+        updateOccluderBase();
+        if (scan.surfaces) {
+            keepUnchanged(*scan.surfaces, m_surfaces);
+            m_surfaces = std::move(*scan.surfaces);
+        }
+        m_meshTiming.ages.insert(m_meshTiming.ages.end(), scan.timing.ages.begin(), scan.timing.ages.end());
+        m_meshTiming.gaps.insert(m_meshTiming.gaps.end(), scan.timing.gaps.begin(), scan.timing.gaps.end());
+        if (time - m_lastMeshLog < kMeshLogInterval) return;
+        m_lastMeshLog = time;
+        LOGI("Room mesh read in %.1f ms; %zu surfaces found in %.1f ms", scan.readTime * 1e3, m_surfaces.size(), scan.findTime * 1e3);
+        const auto [age, oldest] = medianAndMax(m_meshTiming.ages);
+        const auto [gap, longest] = medianAndMax(m_meshTiming.gaps);
+        LOGI("  %zu block changes, %.2f s old when read (at most %.2f); %.2f s between changes to a block (at most %.2f)",
+             m_meshTiming.ages.size(), age, oldest, gap, longest);
+        m_meshTiming = {};
+        return;
+    }
+
+    if (!m_sceneMesh || time - m_lastMeshTime < kMeshInterval) return;
     XrSpaceLocation head{XR_TYPE_SPACE_LOCATION};
     XR_CHECK(xrLocateSpace(m_viewSpace, m_space, displayTime, &head));
     if (!(head.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT)) return;
-    if (!m_sceneMesh->update(m_space, displayTime, head.pose.position)) return;
-    const double read = now();
-    m_sceneMeshRenderer->setMesh(m_sceneMesh->submeshes());
-    std::vector<Surface> surfaces = findSurfaces(m_sceneMesh->submeshes());
-    keepUnchanged(surfaces, m_surfaces);
-    m_surfaces = std::move(surfaces);
-    const double found = now();
+    m_lastMeshTime = time;
+    m_scan = std::async(std::launch::async, [mesh = m_sceneMesh.get(), choosing = m_terrain == nullptr, space = m_space, displayTime, centre = head.pose.position] {
+        Scan scan;
+        const double start = now();
+        scan.valid = mesh->update(space, displayTime, centre);
+        if (!scan.valid) return scan;
+        const double read = now();
+        scan.triangles = SceneMeshRenderer::buildTriangles(mesh->submeshes());
+        if (choosing) scan.surfaces = findSurfaces(mesh->submeshes());
+        scan.timing = mesh->timing();
+        scan.readTime = read - start;
+        scan.findTime = now() - read;
+        return scan;
+    });
+}
 
-    if (start - m_lastMeshLog < kMeshLogInterval) return;
-    m_lastMeshLog = start;
-#ifndef NDEBUG
-    m_sceneMesh->save((std::string(m_app->activity->internalDataPath) + "/room.mesh").c_str());
-#endif
-    LOGI("Room mesh has %zu blocks, read in %.1f ms; %zu surfaces found in %.1f ms", m_sceneMesh->submeshes().size(),
-         (read - start) * 1e3, m_surfaces.size(), (found - read) * 1e3);
-    for (const Surface& s : m_surfaces) LOGI("  %.2f m2 at %.2f, %.2f, %.2f", s.area(), s.pose().position.x, s.pose().position.y, s.pose().position.z);
+void App::updateOccluderBase() {
+    if (m_terrain) m_sceneMeshRenderer->setBase({{rigidInverse(terrainToWorld()), m_terrain->width(), m_terrain->depth()}});
+    else m_sceneMeshRenderer->setBase(std::nullopt);
 }
 
 // Follows the anchor, which stays fixed to the room as tracking improves.
@@ -605,6 +639,7 @@ void App::setTerrain(float width, float depth, const XrPosef& pose) {
     m_terrainRenderer->setTerrain(*m_terrain);
     m_terrainPose = pose;
     m_growing = true;
+    updateOccluderBase();
     LOGI("Growing a %.2f x %.2f m terrain", width, depth);
 }
 
@@ -627,6 +662,7 @@ void App::chooseAnotherSurface() {
     LOGI("Choosing another surface");
     m_terrain.reset();
     m_growing = false;
+    updateOccluderBase();
     if (m_terrainAnchor) XR_CHECK(xrDestroySpace(m_terrainAnchor));
     m_terrainAnchor = XR_NULL_HANDLE;
     m_lastMeshTime = 0;
@@ -764,11 +800,13 @@ bool App::renderViews(XrTime displayTime, std::array<XrCompositionLayerProjectio
     const VkRect2D scissor{{0, 0}, m_extent};
     vkCmdSetViewport(frame.cmd, 0, 1, &viewport);
     vkCmdSetScissor(frame.cmd, 0, 1, &scissor);
+    // The real room goes first, so that its depth hides the parts of the terrain behind it.
+    if (m_terrain) m_sceneMeshRenderer->drawOccluder(frame.cmd, m_frameIndex, viewProjection);
+    else m_sceneMeshRenderer->drawWireframe(frame.cmd, m_frameIndex, viewProjection);
     if (m_terrain) {
         const Mat4 model = terrainToWorld();
         m_terrainRenderer->draw(frame.cmd, {viewProjection[0] * model, viewProjection[1] * model});
     }
-    if (!m_terrain) m_sceneMeshRenderer->draw(frame.cmd, m_frameIndex, viewProjection);
     buildOverlay((views[0].pose.position + views[1].pose.position) * 0.5f);
     m_overlay->draw(frame.cmd, m_frameIndex, viewProjection);
     vkCmdEndRenderPass(frame.cmd);

@@ -1,8 +1,6 @@
 #include "SceneMesh.h"
 #include <algorithm>
-#include <cstdio>
 #include <cstring>
-#include <string>
 #include <utility>
 
 namespace {
@@ -103,28 +101,17 @@ bool SceneMesh::update(XrSpace space, XrTime time, XrVector3f centre) {
         LOGE("Could not read the room mesh (%d)", result);
         return false;
     }
+    m_timing = {};
+    for (size_t i : changed) {
+        const Submesh& m = submeshes[i];
+        const auto old = std::find_if(m_submeshes.begin(), m_submeshes.end(),
+                                      [&](const Submesh& o) { return !memcmp(&o.id, &m.id, sizeof(XrUuid)); });
+        const bool isNew = old == m_submeshes.end();
+        if (!isNew && old->positions.size() == m.positions.size() &&
+            !memcmp(old->positions.data(), m.positions.data(), m.positions.size() * sizeof(XrVector3f))) continue;
+        m_timing.ages.push_back((time - m.updated) * 1e-9f);
+        if (!isNew) m_timing.gaps.push_back((m.updated - old->updated) * 1e-9f);
+    }
     m_submeshes = std::move(submeshes);
     return true;
-}
-
-void SceneMesh::save(const char* path) const {
-    // Written under another name first, so that a reader never sees half a file.
-    const std::string partial = std::string(path) + ".part";
-    FILE* file = fopen(partial.c_str(), "wb");
-    if (!file) { LOGE("Could not write %s", partial.c_str()); return; }
-    auto write = [&](const auto& values) { fwrite(values.data(), sizeof(values[0]), values.size(), file); };
-    const uint32_t count = uint32_t(m_submeshes.size());
-    fwrite(&count, 4, 1, file);
-    for (const Submesh& m : m_submeshes) {
-        const uint32_t sizes[] = {uint32_t(m.positions.size()), uint32_t(m.labels.size()), uint32_t(m.indices.size())};
-        fwrite(&m.pose, sizeof(m.pose), 1, file);
-        fwrite(&m.bounds, sizeof(m.bounds), 1, file);
-        fwrite(sizes, sizeof(sizes), 1, file);
-        write(m.positions);
-        write(m.normals);
-        write(m.labels);
-        write(m.indices);
-    }
-    fclose(file);
-    rename(partial.c_str(), path);
 }

@@ -40,6 +40,7 @@ struct PipelineDesc {
     VkCullModeFlags cullMode = VK_CULL_MODE_BACK_BIT;
     bool blend = false;  // blended shapes are depth tested but don't write depth
     bool wireframe = false;
+    bool depthOnly = false;  // hides what is behind without drawing anything
 };
 
 // The Vulkan device picked by the OpenXR runtime, plus small allocation helpers.

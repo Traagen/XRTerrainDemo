@@ -9,7 +9,9 @@
 #include "VulkanContext.h"
 #include <android_native_app_glue.h>
 #include <array>
+#include <future>
 #include <memory>
+#include <optional>
 #include <vector>
 
 // Owns the OpenXR session and runs the frame loop.
@@ -23,6 +25,14 @@ public:
     void run();
 
 private:
+    // What one reading of the room produced.
+    struct Scan {
+        bool valid = false;
+        std::vector<SceneMeshRenderer::Vertex> triangles;
+        std::optional<std::vector<Surface>> surfaces;  // only looked for while choosing one
+        SceneMesh::Timing timing;
+        double readTime = 0, findTime = 0;  // seconds
+    };
     struct Frame {
         VkCommandBuffer cmd = VK_NULL_HANDLE;
         VkFence fence = VK_NULL_HANDLE;
@@ -68,6 +78,7 @@ private:
     void onAppCommand(int32_t command);
     void startSensing();
     void updateAnchor(XrTime displayTime);
+    void updateOccluderBase();
     void placeTerrain(const Placement& placement, XrTime displayTime);
     void placeFloatingTerrain();
     void chooseAnotherSurface();
@@ -105,7 +116,9 @@ private:
     uint32_t m_frameIndex = 0;
 
     std::unique_ptr<SceneMesh> m_sceneMesh;  // null until the user allows it
+    std::future<Scan> m_scan;                // running in the background; it alone uses m_sceneMesh
     std::vector<Surface> m_surfaces;
+    SceneMesh::Timing m_meshTiming;  // since the last log
     PFN_xrCreateAnchorSpaceANDROID m_createAnchor = nullptr;
     bool m_meshingSupported = false;
     bool m_prompting = false;  // a permission prompt is open
