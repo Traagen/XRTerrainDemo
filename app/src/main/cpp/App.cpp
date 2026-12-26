@@ -389,7 +389,7 @@ void App::updateHud() {
     for (const Hand& hand : m_hands)
         if (hand.aim.target == Target::Panel) pointing = &hand;
     const bool pressed = pointing && pointing->pinching && pointing->ready && pointing->held >= kPanelHold;
-    switch (m_hud.update(pointing ? std::optional(pointing->aim.onPanel) : std::nullopt, pressed, now())) {
+    switch (m_hud.update(pointing ? std::optional(pointing->aim.onPanel) : std::nullopt, pressed)) {
     case Hud::Action::Regrow:
         LOGI("Regenerating terrain");
         m_terrain->reset();
@@ -399,6 +399,7 @@ void App::updateHud() {
         chooseAnotherSurface();
         break;
     case Hud::Action::Changed:
+        if (m_hud.sliding() && !m_terrain->appliesAtOnce(m_settings)) break;  // when the slider is let go
         m_growing = m_terrain->apply(m_settings);
         m_heightsChanged = true;
         break;
@@ -420,7 +421,18 @@ void App::updateAims(XrTime displayTime) {
     Hand* best = nullptr;
     float bestAngle = kMaxGazeAngle;
     for (Hand& hand : m_hands) {
-        if (hand.pinching) continue;  // the target is fixed
+        if (hand.pinching) {
+            // The target is fixed, but sliders follow the hand. They stop when the fingers start to
+            // open, because that moves the hand too.
+            if (hand.aim.target != Target::Panel || hand.pinch < kPinchPress) continue;
+            const auto ray = aimRay(hand, displayTime);
+            const auto point = ray ? m_hud.hit(ray->origin, ray->direction, true) : std::nullopt;
+            if (!point) continue;
+            hand.aim.origin = ray->origin;
+            hand.aim.onPanel = *point;
+            hand.aim.point = m_hud.toWorld(*point);
+            continue;
+        }
         hand.aim = busy || !headValid ? Aim{} : findTarget(hand, displayTime);
         if (hand.aim.target == Target::None) continue;
         const float cosine = dot(gaze, normalize(hand.aim.point - head.pose.position));
@@ -441,7 +453,7 @@ void App::updateHand(Hand& hand, XrTime displayTime) {
     get.action = m_pinch;
     XrActionStateFloat pinch{XR_TYPE_ACTION_STATE_FLOAT};
     XR_CHECK(xrGetActionStateFloat(m_session, &get, &pinch));
-    const float value = pinch.isActive ? pinch.currentState : 0.0f;
+    const float value = hand.pinch = pinch.isActive ? pinch.currentState : 0.0f;
 
     if (!hand.pinching) {
         hand.held = 0;
@@ -490,14 +502,20 @@ void App::updateHand(Hand& hand, XrTime displayTime) {
     }
 }
 
-App::Aim App::findTarget(const Hand& hand, XrTime displayTime) const {
-    Aim aim;
+std::optional<App::Ray> App::aimRay(const Hand& hand, XrTime displayTime) const {
     XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
     XR_CHECK(xrLocateSpace(hand.aimSpace, m_space, displayTime, &location));
     const XrSpaceLocationFlags valid = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
-    if ((location.locationFlags & valid) != valid) return aim;
-    aim.origin = location.pose.position;
-    const XrVector3f forward = transformDirection(fromPose(location.pose), {0, 0, -1});
+    if ((location.locationFlags & valid) != valid) return std::nullopt;
+    return Ray{location.pose.position, transformDirection(fromPose(location.pose), {0, 0, -1})};
+}
+
+App::Aim App::findTarget(const Hand& hand, XrTime displayTime) const {
+    Aim aim;
+    const auto ray = aimRay(hand, displayTime);
+    if (!ray) return aim;
+    aim.origin = ray->origin;
+    const XrVector3f forward = ray->direction;
 
     if (m_terrain) {
         if (const auto point = m_hud.hit(aim.origin, forward)) {

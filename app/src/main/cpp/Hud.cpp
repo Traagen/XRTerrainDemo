@@ -7,11 +7,13 @@
 namespace {
 // Metres, at a scale of 1.
 constexpr float kMargin = 0.014f, kRow = 0.046f, kGap = 0.006f, kText = 0.0165f, kSmallText = 0.0125f, kTitle = 0.02f;
-constexpr double kFirstRepeat = 0.45, kRepeat = 0.1;  // seconds
+constexpr float kInner = 0.312f;  // width inside the margins
+constexpr float kCorner = 0.007f;
 
 // Black is see-through on an additive display, so the panel can't be too dark.
 constexpr Color kBackground{0.012f, 0.035f, 0.075f, 0.92f};
 constexpr Color kButton{0.03f, 0.10f, 0.22f, 1}, kHover{0.05f, 0.24f, 0.52f, 1}, kPress{0.10f, 0.50f, 0.28f, 1};
+constexpr Color kTrack{0.018f, 0.055f, 0.12f, 1}, kFill{0.04f, 0.17f, 0.38f, 1}, kFillHover{0.06f, 0.27f, 0.58f, 1};
 constexpr Color kLight{0.9f, 0.95f, 1, 1}, kDim{0.38f, 0.5f, 0.66f, 1};
 
 constexpr float kMaxSide = 5.0f, kSideStep = 0.05f;
@@ -24,14 +26,21 @@ struct Setting {
     float shown;  // multiplies the value on the panel
 };
 constexpr Setting kHeight{"Height", &GeneratorSettings::height, 0.1f, 4, 0.1f, "%.0f%%", 100};
-constexpr Setting kSettings[] = {
+constexpr Setting kEdge{"Edge slope", &GeneratorSettings::edge, 1, 20, 1, "%.0f", 1};
+constexpr Setting kSpeed{"Growth speed", &GeneratorSettings::speed, 1, 20, 1, "\u00d7%.0f", 1};
+constexpr Setting kFaultSettings[] = {
     {"Steps", &GeneratorSettings::steps, 50, 2000, 50, "%.0f", 1},
     {"Fault levels", &GeneratorSettings::levels, 1, 9, 1, "%.0f", 1},
     {"Fine detail", &GeneratorSettings::detail, 0.1f, 1, 0.05f, "%.0f%%", 100},
     {"Fault angle", &GeneratorSettings::spread, 0, 85, 5, "\u00b1%.0f\u00b0", 1},
     {"Smoothing", &GeneratorSettings::smoothing, 0, 0.6f, 0.02f, "%.0f%%", 100},
-    {"Edge slope", &GeneratorSettings::edge, 1, 20, 1, "%.0f", 1},
-    {"Growth speed", &GeneratorSettings::speed, 1, 20, 1, "\u00d7%.0f", 1},
+    kEdge, kSpeed,
+};
+constexpr Setting kNoiseSettings[] = {
+    {"Pink filter", &GeneratorSettings::slope, 0.5f, 3, 0.1f, "%.1f", 1},
+    {"Hill size", &GeneratorSettings::features, 0.1f, 2, 0.1f, "%.0f%%", 100},
+    {"Wide valleys", &GeneratorSettings::valleys, 0.4f, 4, 0.2f, "%.1f", 1},
+    kEdge, kSpeed,
 };
 
 std::string print(const char* format, auto... values) {
@@ -44,6 +53,8 @@ float stepped(float value, float step, float low, float high, int direction) {
     return std::clamp((std::round(value / step) + direction) * step, low, high);
 }
 
+float mostFor(float other) { return std::floor(std::min(kMaxSide, Terrain::kMaxArea / other) / kSideStep + 0.001f) * kSideStep; }
+
 void change(GeneratorSettings& settings, const Setting& s, int direction) {
     settings.*s.value = stepped(settings.*s.value, s.step, s.low, s.high, direction);
 }
@@ -52,27 +63,33 @@ void change(GeneratorSettings& settings, const Setting& s, int direction) {
 void Hud::stepHeight(GeneratorSettings& settings, int direction) { change(settings, kHeight, direction); }
 
 void Hud::stepSide(float& side, float other, int direction) {
-    const float most = std::floor(std::min(kMaxSide, Terrain::kMaxArea / other) / kSideStep + 0.001f) * kSideStep;
-    side = stepped(side, kSideStep, Terrain::kMinSide, most, direction);
+    side = stepped(side, kSideStep, Terrain::kMinSide, mostFor(other), direction);
 }
 
 void Hud::layout(const Model& model) {
     m_texts.clear();
     m_buttons.clear();
+    m_sliders.clear();
     // From the top down, then shifted so that the centre is at 0.
     float y = -kMargin;
-    const float left = -kWidth / 2 + kMargin, right = kWidth / 2 - kMargin, inner = right - left;
+    const float left = -kWidth / 2 + kMargin, right = kWidth / 2 - kMargin, inner = kInner;
     auto next = [&] {
         const float centre = y - kRow / 2;
         y -= kRow + kGap;
         return centre;
     };
     auto button = [&](float centreX, float centreY, float width, const char* label, std::function<Action()> press) {
-        m_buttons.push_back({{centreX, centreY}, width, kRow, label, false, std::move(press)});
+        m_buttons.push_back({{centreX, centreY}, width, kRow, label, std::move(press)});
     };
-    auto stepper = [&](const Setting& s) {
-        GeneratorSettings* settings = model.settings;
-        addStepper(next(), s.label, print(s.format, settings->*s.value * s.shown), [settings, &s](int direction) { change(*settings, s, direction); });
+    auto slider = [&](const char* label, std::string shown, float* value, float low, float high, float step, std::function<float()> most) {
+        m_sliders.push_back({next(), (*value - low) / (high - low), label, std::move(shown), [=](float fraction) {
+            const float before = *value;
+            *value = std::min(stepped(low + fraction * (high - low), step, low, high, 0), most());
+            return *value != before;
+        }});
+    };
+    auto setting = [&](const Setting& s) {
+        slider(s.label, print(s.format, model.settings->*s.value * s.shown), &(model.settings->*s.value), s.low, s.high, s.step, [high = s.high] { return high; });
     };
 
     y -= kTitle * 0.8f;
@@ -83,20 +100,27 @@ void Hud::layout(const Model& model) {
     y -= 0.012f;
 
     if (m_generator) {
-        for (const Setting& s : kSettings) stepper(s);
+        using Method = GeneratorSettings::Method;
+        const bool noise = model.settings->method == Method::Noise;
+        button(0, next(), inner, noise ? "Method: noise (FFT)" : "Method: faults", [settings = model.settings, noise] {
+            settings->method = noise ? Method::Faults : Method::Noise;
+            return Action::Changed;
+        });
+        if (noise) for (const Setting& s : kNoiseSettings) setting(s);
+        else for (const Setting& s : kFaultSettings) setting(s);
         const float centre = next(), half = (inner - kGap) / 2;
         button(left + half / 2, centre, half, "Defaults", [settings = model.settings] {
             // The height isn't on this page, so it stays.
-            *settings = {.height = settings->height};
+            *settings = {.method = settings->method, .height = settings->height};
             return Action::Changed;
         });
         button(right - half / 2, centre, half, "Back", [this] { m_generator = false; return Action::None; });
     } else {
         button(0, next(), inner, "Regrow", [] { return Action::Regrow; });
-        stepper(kHeight);
+        setting(kHeight);
         if (model.width && model.depth) {
             auto side = [&](const char* label, float* value, const float* other) {
-                addStepper(next(), label, print("%.2f m", *value), [value, other](int direction) { stepSide(*value, *other, direction); });
+                slider(label, print("%.2f m", *value), value, Terrain::kMinSide, kMaxSide, kSideStep, [other] { return mostFor(*other); });
             };
             side("Width", model.width, model.depth);
             side("Depth", model.depth, model.width);
@@ -110,16 +134,9 @@ void Hud::layout(const Model& model) {
         button(0, next(), inner, "Generator settings", [this] { m_generator = true; return Action::None; });
     }
     m_height = -y - kGap + kMargin;
+    for (Slider& s : m_sliders) s.y += m_height / 2;
     for (Text& t : m_texts) t.origin.y += m_height / 2;
     for (Button& b : m_buttons) b.centre.y += m_height / 2;
-}
-
-void Hud::addStepper(float y, const char* label, const std::string& value, std::function<void(int)> step) {
-    const float right = kWidth / 2 - kMargin, size = kRow * 1.15f, valueWidth = 0.07f;
-    m_texts.push_back({{-kWidth / 2 + kMargin, y - kText * 0.36f}, kText, 0, label, kLight});
-    m_texts.push_back({{right - size - valueWidth / 2, y - kText * 0.36f}, kText, 0.5f, value, kLight});
-    m_buttons.push_back({{right - size * 1.5f - valueWidth, y}, size, kRow, "\u2212", true, [step] { step(-1); return Action::Changed; }});
-    m_buttons.push_back({{right - size / 2, y}, size, kRow, "+", true, [step] { step(1); return Action::Changed; }});
 }
 
 void Hud::place(const XrPosef& pose, float scale) {
@@ -162,12 +179,13 @@ void Hud::standBeside(XrVector3f eye, const XrPosef& base, float width, float de
     m_scale = 1;
 }
 
-std::optional<XrVector2f> Hud::hit(XrVector3f origin, XrVector3f direction) const {
+std::optional<XrVector2f> Hud::hit(XrVector3f origin, XrVector3f direction, bool holding) const {
     if (!m_placed) return std::nullopt;
     const Mat4 toPanel = rigidInverse(fromPose(m_pose));
     const XrVector3f o = transformPoint(toPanel, origin), d = transformDirection(toPanel, direction);
     if (o.z <= 0 || d.z >= -1e-4f) return std::nullopt;  // only from the front
     const XrVector3f p = (o + d * (-o.z / d.z)) * (1 / m_scale);
+    if (holding) return XrVector2f{std::clamp(p.x, -kWidth / 2, kWidth / 2), std::clamp(p.y, -m_height / 2, m_height / 2)};
     if (std::abs(p.x) > kWidth / 2 || std::abs(p.y) > m_height / 2) return std::nullopt;
     return XrVector2f{p.x, p.y};
 }
@@ -179,22 +197,30 @@ const Hud::Button* Hud::buttonAt(std::optional<XrVector2f> point) const {
     return nullptr;
 }
 
-Hud::Action Hud::update(std::optional<XrVector2f> pointer, bool pressed, double time) {
+int Hud::sliderAt(std::optional<XrVector2f> point) const {
+    if (point)
+        for (size_t i = 0; i < m_sliders.size(); ++i)
+            if (std::abs(point->y - m_sliders[i].y) <= (kRow + kGap) / 2) return int(i);
+    return -1;
+}
+
+Hud::Action Hud::update(std::optional<XrVector2f> pointer, bool pressed) {
     m_pointer = pointer;
     const bool started = !std::exchange(m_pressed, pressed) && pressed;
-    if (!pressed) m_held.clear();
-    const Button* button = buttonAt(pointer);
-    if (!button || !pressed) return Action::None;
-    const std::string id = print("%d %.3f %.3f", int(m_generator), button->centre.x, button->centre.y);
-    if (started) {
-        m_held = id;
-        m_nextRepeat = time + kFirstRepeat;
-    } else {
-        // Sliding onto another button doesn't press that one.
-        if (id != m_held || !button->repeats || time < m_nextRepeat) return Action::None;
-        m_nextRepeat = time + kRepeat;
+    if (!pressed) {
+        m_slider = -1;
+        return std::exchange(m_slid, false) ? Action::Changed : Action::None;
     }
-    return std::function(button->press)();  // a copy, in case it rebuilds the page
+    if (started) m_slider = sliderAt(pointer);
+    if (m_slider >= 0 && m_slider < int(m_sliders.size()) && pointer) {
+        // Rounded corners make the very ends hard to hit, so they count as the ends already.
+        const float fraction = (pointer->x + kInner / 2 - kCorner) / (kInner - 2 * kCorner);
+        if (!m_sliders[m_slider].set(std::clamp(fraction, 0.0f, 1.0f))) return Action::None;
+        m_slid = true;
+        return Action::Changed;
+    }
+    const Button* button = started ? buttonAt(pointer) : nullptr;
+    return button ? std::function(button->press)() : Action::None;  // a copy, in case it rebuilds the page
 }
 
 void Hud::draw(OverlayRenderer& overlay) const {
@@ -206,6 +232,17 @@ void Hud::draw(OverlayRenderer& overlay) const {
         const Color color = &b != under ? kButton : m_pressed ? kPress : kHover;
         overlay.addPanel(m_pose, scaled(b.centre), b.width * m_scale, b.height * m_scale, 0.007f * m_scale, color);
         overlay.addText(m_pose, scaled({b.centre.x, b.centre.y - kText * 0.36f}), kText * m_scale, 0.5f, b.label, kLight);
+    }
+    const int active = m_pressed ? m_slider : sliderAt(m_pointer);
+    for (int i = 0; i < int(m_sliders.size()); ++i) {
+        const Slider& s = m_sliders[i];
+        const float corner = kCorner * m_scale, height = kRow * m_scale;
+        overlay.addPanel(m_pose, scaled({0, s.y}), kInner * m_scale, height, corner, kTrack);
+        const float filled = kCorner * 2 + (kInner - kCorner * 2) * std::clamp(s.fraction, 0.0f, 1.0f);
+        overlay.addPanel(m_pose, scaled({(filled - kInner) / 2, s.y}), filled * m_scale, height, corner, i != active ? kFill : m_pressed ? kPress : kFillHover);
+        const float baseline = s.y - kText * 0.36f;
+        overlay.addText(m_pose, scaled({0.012f - kInner / 2, baseline}), kText * m_scale, 0, s.label, kLight);
+        overlay.addText(m_pose, scaled({kInner / 2 - 0.012f, baseline}), kText * m_scale, 1, s.value, kLight);
     }
     for (const Text& t : m_texts) overlay.addText(m_pose, scaled(t.origin), t.size * m_scale, t.align, t.text, t.color);
 }

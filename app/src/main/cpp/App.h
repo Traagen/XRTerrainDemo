@@ -66,6 +66,7 @@ private:
         bool used = false;       // this pinch has already triggered
         XrTime pinchStart = 0;
         XrDuration held = 0;
+        float pinch = 0;         // how far the fingers are closed, from 0 to 1
     };
 
     void createInstance();
@@ -81,6 +82,8 @@ private:
     void updateHud();
     Hud::Model hudModel();
     std::vector<uint8_t> readAsset(const char* name) const;
+    struct Ray { XrVector3f origin, direction; };
+    std::optional<Ray> aimRay(const Hand& hand, XrTime displayTime) const;
     Aim findTarget(const Hand& hand, XrTime displayTime) const;
     void onAppCommand(int32_t command);
     void startSensing();

@@ -377,7 +377,9 @@ void WindowsApp::act(Hud::Action action) {
     } else if (action == Hud::Action::Changed) {
         if (m_width != m_terrain->width() || m_depth != m_terrain->depth()) {
             newTerrain(m_terrain->seed());
-        } else {
+            m_growing = m_terrain->finishNoise();
+            m_heightsChanged = true;
+        } else if (!m_hud.sliding() || m_terrain->appliesAtOnce(m_settings)) {  // otherwise when the slider is let go
             m_growing = m_terrain->apply(m_settings);
             m_heightsChanged = true;
         }
@@ -444,7 +446,7 @@ void WindowsApp::updateHud(double time) {
     }
     const auto [origin, direction] = mouseRay();
     const bool usable = m_drag == Drag::Panel || (m_drag == Drag::None && m_mouseInside);
-    act(m_hud.update(usable ? m_hud.hit(origin, direction) : std::nullopt, m_drag == Drag::Panel, time));
+    act(m_hud.update(usable ? m_hud.hit(origin, direction, m_drag == Drag::Panel) : std::nullopt, m_drag == Drag::Panel));
 }
 
 void WindowsApp::buildOverlay() {

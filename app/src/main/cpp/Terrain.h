@@ -1,24 +1,35 @@
 #pragma once
+#include "SpectralNoise.h"
+#include <memory>
 #include <random>
 #include <vector>
 
 // What shapes a terrain. The defaults are the original demo's values. Height and spacing also
 // depend on the size of the terrain; see Terrain.
 struct GeneratorSettings {
+    enum class Method { Faults, Noise };
+    Method method = Method::Faults;
     float height = 1;        // times the usual height for the size
+    float edge = 4;          // how steeply the terrain rises from its border
+    float speed = 1;         // steps for each frame, if there is time
+
+    // For faults
     float steps = 500;       // how many rounds of faults to add up
     float levels = 5;        // each fault splits its area in two, this many times over
     float detail = 0.5f;     // height of each level compared to the one before
     float spread = 45;       // degrees that a fault can stray from square to its parent
     float smoothing = 0.1f;  // how much each point follows its neighbour, every step
-    float edge = 4;          // how steeply the terrain rises from its border
-    float speed = 1;         // steps for each frame, if there is time
+
+    // For noise
+    float slope = 2;         // how much weaker short waves are; see SpectralNoise
+    float features = 1;      // size of the largest hills, compared to the shorter side
+    float valleys = 1.6f;    // above 1 widens the valleys and sharpens the peaks
 
     bool operator==(const GeneratorSettings&) const = default;
 };
 
-// Heightmap grown over many frames by fault formation. Heights and extents are in metres.
-// Ported from Terrain.cpp in HoloLensTerrainGenDemo.
+// Heightmap grown over many frames, by fault formation or from filtered noise. Heights and extents
+// are in metres. The faults are ported from Terrain.cpp in HoloLensTerrainGenDemo.
 class Terrain {
 public:
     static constexpr float kMinSide = 0.15f, kMaxArea = 8.0f;  // metres and square metres
@@ -29,9 +40,14 @@ public:
     bool update();
     // Flattens the terrain so that it grows again, with a different shape.
     void reset();
-    // Rescales the terrain if only its height changed. Otherwise it grows again with the same
-    // faults, so that the effect of a setting can be compared. Returns whether it is growing.
+    // Rescales the terrain if only its height changed, and reshapes noise at once. Otherwise it
+    // grows again. The random numbers stay the same, so that the effect of a setting can be
+    // compared. Returns whether it is growing.
     bool apply(const GeneratorSettings& settings);
+    // Whether applying these keeps the terrain visible, so that it can follow a slider.
+    bool appliesAtOnce(const GeneratorSettings& settings) const;
+    // Completes noise without growing it. Faults take too long for that. Returns whether it is still growing.
+    bool finishNoise();
 
     float width() const { return m_width; }
     float depth() const { return m_depth; }
@@ -50,7 +66,12 @@ private:
     struct Vec2 { float x = 0, y = 0; };
     struct Fault { Vec2 start, end; };
 
-    void step();
+    unsigned stepCount() const;
+    void restart();
+    bool needsRestart(const GeneratorSettings& settings) const;
+    void addFaults();
+    void evaluateNoise();
+    float edgeFalloff(unsigned x, unsigned y) const;
     void buildFaultTree();
     void iterateFaultFormation(float amplitude);
     void smooth(float filter);
@@ -60,6 +81,9 @@ private:
     GeneratorSettings m_settings;
     std::vector<float> m_heights;
     std::vector<Fault> m_faults;  // complete binary tree: the children of i are 2i+1 (left) and 2i+2 (right)
+    // Made when first needed. The full noise is between these two values.
+    std::unique_ptr<SpectralNoise> m_noise;
+    float m_noiseLow = 0, m_noiseHigh = 1;
     unsigned m_seed;
     std::mt19937 m_random;
     unsigned m_iteration = 0;

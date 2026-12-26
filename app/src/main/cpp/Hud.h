@@ -30,11 +30,14 @@ public:
     void standBeside(XrVector3f eye, const XrPosef& base, float width, float depth, double time);
     void leave() { m_placed = false; }
 
-    // Where a ray meets the panel, in the panel's own coordinates.
-    std::optional<XrVector2f> hit(XrVector3f origin, XrVector3f direction) const;
+    // Where a ray meets the panel, in the panel's own coordinates. While something holds on to the
+    // panel, rays that miss it count as meeting its nearest edge.
+    std::optional<XrVector2f> hit(XrVector3f origin, XrVector3f direction, bool holding = false) const;
     XrVector3f toWorld(XrVector2f point) const { return transform(m_pose, {point.x * m_scale, point.y * m_scale, 0}); }
-    // Acts when a press starts, and repeatedly while a plus or minus is held.
-    Action update(std::optional<XrVector2f> pointer, bool pressed, double time);
+    // Buttons act when a press starts. Sliders follow the pointer until it ends, and then report
+    // the change once more.
+    Action update(std::optional<XrVector2f> pointer, bool pressed);
+    bool sliding() const { return m_slider >= 0; }
     void draw(OverlayRenderer& overlay) const;
 
     float width() const { return kWidth; }
@@ -42,7 +45,7 @@ public:
     bool showsGenerator() const { return m_generator; }
     void showGenerator(bool show) { m_generator = show; }
 
-    // One press of plus or minus, for keyboard shortcuts.
+    // One step up or down, for keyboard shortcuts.
     static void stepHeight(GeneratorSettings& settings, int direction);
     static void stepSide(float& side, float other, int direction);
 
@@ -53,14 +56,20 @@ private:
         XrVector2f centre;
         float width, height;
         std::string label;
-        bool repeats;
         std::function<Action()> press;
     };
-    void addStepper(float y, const char* label, const std::string& value, std::function<void(int)> step);
+    // A bar as wide as the page, filled up to its value.
+    struct Slider {
+        float y, fraction;
+        std::string label, value;
+        std::function<bool(float)> set;  // takes a fraction, and returns whether that changed the value
+    };
     const Button* buttonAt(std::optional<XrVector2f> point) const;
+    int sliderAt(std::optional<XrVector2f> point) const;  // or -1
 
     std::vector<Text> m_texts;
     std::vector<Button> m_buttons;
+    std::vector<Slider> m_sliders;
     float m_height = 0;
     bool m_generator = false;
 
@@ -71,6 +80,6 @@ private:
 
     std::optional<XrVector2f> m_pointer;
     bool m_pressed = false;
-    std::string m_held;  // which button, by its page and position
-    double m_nextRepeat = 0;
+    int m_slider = -1;   // the one being moved
+    bool m_slid = false;  // it has changed since the press
 };
