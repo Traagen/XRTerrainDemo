@@ -44,6 +44,14 @@ constexpr Setting kNoiseSettings[] = {
     kEdge, kErosion, kSpeed,
 };
 
+constexpr Setting kGlacierSettings[] = {
+    {"Snow line", &GeneratorSettings::snowLine, 0.2f, 0.9f, 0.05f, "%.0f%% of peak", 100},
+    {"Ice age length", &GeneratorSettings::iceAge, 0.2f, 3, 0.1f, "%.0f%%", 100},
+    {"Plucking", &GeneratorSettings::quarrying, 0, 3, 0.1f, "%.0f%%", 100},
+    {"Grinding", &GeneratorSettings::abrasion, 0, 3, 0.1f, "%.0f%%", 100},
+    {"Sliding", &GeneratorSettings::sliding, 0.1f, 3, 0.1f, "%.0f%%", 100},
+};
+
 std::string print(const char* format, auto... values) {
     char text[96];
     snprintf(text, sizeof(text), format, values...);
@@ -94,13 +102,29 @@ void Hud::layout(const Model& model) {
     };
 
     y -= kTitle * 0.8f;
-    m_texts.push_back({{left, y}, kTitle, 0, m_generator ? "Generator" : "Terrain", kLight});
+    m_texts.push_back({{left, y}, kTitle, 0, m_page == Page::Generator ? "Generator" : m_page == Page::Glaciers ? "Glaciers" : "Terrain", kLight});
     if (model.terrain)
         m_texts.push_back({{right, y}, kSmallText, 1, print("%.2f \u00d7 %.2f m, %.0f cm high", model.terrain->width(), model.terrain->depth(),
                                                             model.terrain->maxHeight() * 100), kDim});
     y -= 0.012f;
 
-    if (m_generator) {
+    const float half = (inner - kGap) / 2;
+    if (m_page == Page::Glaciers) {
+        auto toggle = [&](const char* off, const char* on, bool* value) {
+            button(0, next(), inner, *value ? on : off, [value] { *value = !*value; return Action::Changed; });
+        };
+        toggle("Glaciers: off", "Glaciers: on", &model.settings->glaciers);
+        toggle("At the end: ice melts", "At the end: ice stays", &model.settings->keepIce);
+        for (const Setting& s : kGlacierSettings) setting(s);
+        const float centre = next();
+        button(left + half / 2, centre, half, "Defaults", [settings = model.settings] {
+            const GeneratorSettings usual;
+            for (const Setting& s : kGlacierSettings) settings->*s.value = usual.*s.value;
+            settings->keepIce = usual.keepIce;
+            return Action::Changed;
+        });
+        button(right - half / 2, centre, half, "Back", [this] { m_page = Page::Terrain; return Action::None; });
+    } else if (m_page == Page::Generator) {
         using Method = GeneratorSettings::Method;
         const bool noise = model.settings->method == Method::Noise;
         button(0, next(), inner, noise ? "Method: noise (FFT)" : "Method: faults", [settings = model.settings, noise] {
@@ -109,13 +133,15 @@ void Hud::layout(const Model& model) {
         });
         if (noise) for (const Setting& s : kNoiseSettings) setting(s);
         else for (const Setting& s : kFaultSettings) setting(s);
-        const float centre = next(), half = (inner - kGap) / 2;
+        const float centre = next();
         button(left + half / 2, centre, half, "Defaults", [settings = model.settings] {
-            // The height isn't on this page, so it stays.
-            *settings = {.method = settings->method, .height = settings->height};
+            // What isn't on this page stays.
+            const GeneratorSettings usual;
+            for (const Setting& s : kFaultSettings) settings->*s.value = usual.*s.value;
+            for (const Setting& s : kNoiseSettings) settings->*s.value = usual.*s.value;
             return Action::Changed;
         });
-        button(right - half / 2, centre, half, "Back", [this] { m_generator = false; return Action::None; });
+        button(right - half / 2, centre, half, "Back", [this] { m_page = Page::Terrain; return Action::None; });
     } else {
         button(0, next(), inner, "Regrow", [] { return Action::Regrow; });
         setting(kHeight);
@@ -132,7 +158,9 @@ void Hud::layout(const Model& model) {
                 return Action::Changed;
             });
         if (model.canChooseSurface) button(0, next(), inner, "Choose another surface", [] { return Action::ChooseSurface; });
-        button(0, next(), inner, "Generator settings", [this] { m_generator = true; return Action::None; });
+        const float centre = next();
+        button(left + half / 2, centre, half, "Generator", [this] { m_page = Page::Generator; return Action::None; });
+        button(right - half / 2, centre, half, "Glaciers", [this] { m_page = Page::Glaciers; return Action::None; });
     }
     m_height = -y - kGap + kMargin;
     for (Slider& s : m_sliders) s.y += m_height / 2;

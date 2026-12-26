@@ -19,7 +19,7 @@ uint32_t toByte(float v) { return uint32_t(std::clamp(v, 0.0f, 1.0f) * 255 + 0.5
 }
 
 Erosion::Erosion(unsigned columns, unsigned rows, float spacing, float unit, unsigned seed)
-    : m_columns(columns), m_rows(rows), m_seed(seed), m_unit(unit), m_spacing(spacing), m_marks(size_t(columns) * rows) {
+    : m_columns(columns), m_rows(rows), m_seed(seed), m_unit(unit), m_spacing(spacing), m_marks(size_t(columns) * rows), m_protected(m_marks.size(), 0) {
     float sum = 0;
     for (int y = -kRadius; y <= kRadius; ++y)
         for (int x = -kRadius; x <= kRadius; ++x) {
@@ -91,7 +91,7 @@ void Erosion::rain(std::vector<float>& heights, float x, float y) {
             const float amount = drop < 0 ? std::min(-drop, carried) : (carried - capacity) * kLetGo;
             carried -= amount;
             auto add = [&](int cx, int cy, float part) {
-                if (cx <= 0 || cy <= 0 || cx >= w - 1 || cy >= h - 1) return;
+                if (cx <= 0 || cy <= 0 || cx >= w - 1 || cy >= h - 1 || m_protected[size_t(cy) * w + cx]) return;
                 heights[size_t(cy) * w + cx] += amount * part * m_unit;
                 m_marks[size_t(cy) * w + cx].settled += amount * part;
             };
@@ -104,7 +104,7 @@ void Erosion::rain(std::vector<float>& heights, float x, float y) {
             const float amount = std::min((capacity - carried) * kPickUp, drop);
             for (const Offset& o : m_brush) {
                 const int cx = cellX + o.x, cy = cellY + o.y;
-                if (cx <= 0 || cy <= 0 || cx >= w - 1 || cy >= h - 1) continue;
+                if (cx <= 0 || cy <= 0 || cx >= w - 1 || cy >= h - 1 || m_protected[size_t(cy) * w + cx]) continue;
                 float& target = heights[size_t(cy) * w + cx];
                 const float taken = std::min(amount * o.weight, target / m_unit);
                 target -= taken * m_unit;

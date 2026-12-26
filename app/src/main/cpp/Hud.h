@@ -7,7 +7,7 @@
 #include <vector>
 
 // The control panel. It knows nothing of hands or mice: something points at it with a ray, and
-// presses. One page has the usual controls, and another has the generator's.
+// presses. One page has the usual controls, and others have the generator's and the glaciers'.
 class Hud {
 public:
     // What the panel shows and changes. Null controls are left out.
@@ -42,8 +42,9 @@ public:
 
     float width() const { return kWidth; }
     float height() const { return m_height; }
-    bool showsGenerator() const { return m_generator; }
-    void showGenerator(bool show) { m_generator = show; }
+    enum class Page { Terrain, Generator, Glaciers };
+    Page page() const { return m_page; }
+    void show(Page page) { m_page = page; }
 
     // One step up or down, for keyboard shortcuts.
     static void stepHeight(GeneratorSettings& settings, int direction);
@@ -71,7 +72,7 @@ private:
     std::vector<Button> m_buttons;
     std::vector<Slider> m_sliders;
     float m_height = 0;
-    bool m_generator = false;
+    Page m_page = Page::Terrain;
 
     bool m_placed = false, m_following = false;
     XrPosef m_pose{};

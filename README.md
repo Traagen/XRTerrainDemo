@@ -1,4 +1,4 @@
-d# XR Terrain Demo
+# XR Terrain Demo
 
 Grows a small, photorealistic landscape on a real table, floor or bed in front of you.
 
@@ -14,11 +14,12 @@ This is a port of the DirectX version of [HoloLensTerrainGenDemo](https://github
 ## Features
 
 - Two terrain generators: **fault formation**, from the original demo, and **filtered noise**, which shapes white noise with a pink noise filter through a 2D FFT.
+- Optional **ice ages**: glaciers grow, flow downhill, carve out hollows and wide valleys, and melt again. The ice moves by [iSOSIA](https://doi.org/10.1029/2010JF001900), a model from glacier research.
 - Erosion by simulated raindrops, which carve gullies and fill hollows.
-- Photoscanned grass, soil, rock, scree and snow, placed by height, slope and what the erosion did.
+- Photoscanned grass, soil, rock, scree, snow and ice, placed by height, slope and what the erosion did.
 - Soft shadows and sky light, recalculated whenever the terrain changes.
 - Terrains from 15 cm a side up to 8 m², enough for a full-size snooker table.
-- A control panel with sliders for size, height and the generator settings.
+- A control panel with sliders for size, height, the generator and the glaciers.
 
 ## Windows
 
@@ -56,6 +57,7 @@ The program ends up in `windows\build\TerrainDemo.exe`. Close it before you buil
 | Page Up / Page Down | Change the height |
 | R or Space | Grow a new terrain |
 | G | Show or hide the generator settings |
+| I | Show or hide the glacier settings |
 | P | Show the panel in the room, as on the headset |
 | Home | Reset the view |
 
@@ -144,10 +146,26 @@ To compare the two ways of hiding the terrain behind real objects, `& $adb shell
 | Hill size | Noise | Size of the largest hills |
 | Wide valleys | Noise | Higher values widen the valleys and sharpen the peaks |
 | Edge slope | Both | How steeply the ground rises from the border |
-| Erosion | Both | How much rain falls once the terrain has its shape |
+| Erosion | Both | How much rain falls once the terrain has its shape, and after any glaciers |
 | Growth speed | Both | Steps for each frame |
 
 Fault settings that need the terrain to grow again take effect when you let go of the slider. The others change it as you drag.
+
+## Glacier settings
+
+Glaciers are off at first. Turn them on from the **Glaciers** page of the panel. The ice age starts once the terrain has its shape, and usually takes a few seconds on a PC. It works on any terrain, from either generator.
+
+| Setting | What it does |
+|---|---|
+| Glaciers | Turns the ice age on or off. Turning it off brings back the terrain from before |
+| At the end | Whether the ice melts, or stays at its largest |
+| Snow line | How high snow lasts all year at the coldest time. Lower values make larger glaciers |
+| Ice age length | How long the cold lasts. Longer ones carve deeper, and take longer to calculate |
+| Plucking | How much rock the ice tears from its bed, mostly from ledges and steep steps |
+| Grinding | How much the ice scours its bed, mostly where it moves fast |
+| Sliding | How easily the ice slides over its bed. Both kinds of erosion need it to slide |
+
+The model treats the terrain as a mountain range 15 km across. Real ice ages take many thousands of years, so erosion runs faster than in reality compared with the ice.
 
 ## Project layout
 
@@ -159,13 +177,14 @@ Fault settings that need the terrain to grow again take effect when you let go o
 | `windows` | The Windows app, its build files and its materials (BC7) |
 | `tools/pack_materials.py` | Makes the material files from the original scans |
 
-The terrain is in `Terrain`, `SpectralNoise`, `Erosion` and `TerrainLighting`, its drawing in `TerrainRenderer`, and the control panel in `Hud`.
+The terrain is in `Terrain`, `SpectralNoise`, `GlacialErosion`, `IceFlow`, `Erosion` and `TerrainLighting`, its drawing in `TerrainRenderer`, and the control panel in `Hud`.
 
 You only need `tools/pack_materials.py` to change the materials. The start of the script explains how to use it.
 
 ## Credits
 
 - Terrain materials from [Poly Haven](https://polyhaven.com) (CC0): Rocky Terrain 02, Aerial Ground Rock, Rock Face 03, Gray Rocks and Snow 02
+- Glaciers based on iSOSIA, from [spm](https://github.com/annvrowan/isosia.py) by David L. Egholm, Ann V. Rowan and contributors (MIT), and described in Egholm et al. (2011), [Modeling the flow of glaciers in steep terrains](https://doi.org/10.1029/2010JF001900)
 - [PocketFFT](https://github.com/mreineck/pocketfft) (BSD 3-Clause)
 - [stb_truetype](https://github.com/nothings/stb) (public domain or MIT)
 - [Roboto](https://github.com/googlefonts/roboto) font

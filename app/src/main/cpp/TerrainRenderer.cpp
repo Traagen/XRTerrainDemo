@@ -86,6 +86,7 @@ void TerrainRenderer::destroyTerrain() {
     m_vk.destroy(m_heightmap);
     m_vk.destroy(m_light);
     m_vk.destroy(m_ground);
+    m_vk.destroy(m_ice);
     for (auto& b : m_staging) m_vk.destroy(b);
     m_vk.destroy(m_vertices);
     m_vk.destroy(m_indices);
@@ -99,6 +100,7 @@ void TerrainRenderer::setTerrain(const Terrain& terrain) {
     bindImage(0, m_mapSampler, m_heightmap.view);
     bindImage(3, m_mapSampler, m_light.view);
     bindImage(5, m_mapSampler, m_ground.view);
+    bindImage(6, m_mapSampler, m_ice.view);
     m_heightScale = 1 / terrain.sizeScale();
 }
 
@@ -141,13 +143,15 @@ void TerrainRenderer::createMaps(const Terrain& t) {
     desc.format = VK_FORMAT_R8G8B8A8_UNORM;
     m_light = m_vk.createImage(desc);
     m_ground = m_vk.createImage(desc);
-    for (auto& b : m_staging) b = m_vk.createMappedBuffer(t.heights().size() * (sizeof(float) + 2 * sizeof(uint32_t)), VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+    m_ice = m_vk.createImage(desc);
+    for (auto& b : m_staging) b = m_vk.createMappedBuffer(t.heights().size() * (sizeof(float) + 3 * sizeof(uint32_t)), VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
     m_vk.submitAndWait([&](VkCommandBuffer cmd) { upload(cmd, 0, t); });
 }
 
 void TerrainRenderer::upload(VkCommandBuffer cmd, uint32_t frame, const Terrain& t) {
     m_lighting.bake(t, m_lightTexels);
     t.describeGround(m_groundTexels);
+    t.describeIce(m_iceTexels);
     auto* staging = static_cast<uint8_t*>(m_staging[frame].mapped);
     VkDeviceSize offset = 0;
     auto replace = [&](const Image& image, const void* texels, VkDeviceSize size) {
@@ -169,6 +173,7 @@ void TerrainRenderer::upload(VkCommandBuffer cmd, uint32_t frame, const Terrain&
     replace(m_heightmap, t.heights().data(), t.heights().size() * sizeof(float));
     replace(m_light, m_lightTexels.data(), m_lightTexels.size() * sizeof(uint32_t));
     replace(m_ground, m_groundTexels.data(), m_groundTexels.size() * sizeof(uint32_t));
+    replace(m_ice, m_iceTexels.data(), m_iceTexels.size() * sizeof(uint32_t));
 }
 
 // Copies a compressed texture array to the GPU. tools/pack_materials.py describes the format.
@@ -234,13 +239,14 @@ void TerrainRenderer::createDescriptors() {
         {2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
         {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
         {4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-        {5, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
+        {5, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {6, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
     VkDescriptorSetLayoutCreateInfo layout{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     layout.bindingCount = std::size(bindings);
     layout.pBindings = bindings;
     VK_CHECK(vkCreateDescriptorSetLayout(m_vk.device, &layout, nullptr, &m_setLayout));
 
-    const VkDescriptorPoolSize poolSizes[] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 5 * kFramesInFlight},
+    const VkDescriptorPoolSize poolSizes[] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 6 * kFramesInFlight},
                                               {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFramesInFlight}};
     VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pool.maxSets = kFramesInFlight;

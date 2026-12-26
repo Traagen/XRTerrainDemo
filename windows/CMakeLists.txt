@@ -29,14 +29,14 @@ add_custom_target(vulkan_lib DEPENDS ${VULKAN_LIB})
 
 add_executable(TerrainDemo WIN32
     main.cpp WindowsApp.cpp ${SPV_FILES}
-    ${SHARED}/Erosion.cpp ${SHARED}/Hud.cpp ${SHARED}/OverlayRenderer.cpp ${SHARED}/SpectralNoise.cpp ${SHARED}/Surface.cpp ${SHARED}/Terrain.cpp
+    ${SHARED}/Erosion.cpp ${SHARED}/GlacialErosion.cpp ${SHARED}/Hud.cpp ${SHARED}/IceFlow.cpp ${SHARED}/OverlayRenderer.cpp ${SHARED}/SpectralNoise.cpp ${SHARED}/Surface.cpp ${SHARED}/Terrain.cpp
     ${SHARED}/TerrainLighting.cpp ${SHARED}/TerrainRenderer.cpp ${SHARED}/VulkanContext.cpp)
 add_dependencies(TerrainDemo vulkan_lib)
 target_include_directories(TerrainDemo PRIVATE ${SHARED} ${SPV_DIR})
 target_include_directories(TerrainDemo SYSTEM PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/include)
 target_compile_definitions(TerrainDemo PRIVATE UNICODE _UNICODE VK_USE_PLATFORM_WIN32_KHR NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 target_compile_options(TerrainDemo PRIVATE /W4 /utf-8 /permissive-)
-set_source_files_properties(${SHARED}/TerrainLighting.cpp PROPERTIES COMPILE_OPTIONS /fp:fast)  # allows vector instructions
+set_source_files_properties(${SHARED}/IceFlow.cpp ${SHARED}/TerrainLighting.cpp PROPERTIES COMPILE_OPTIONS /fp:fast)  # allows vector instructions
 target_link_libraries(TerrainDemo PRIVATE ${VULKAN_LIB} user32)
 
 foreach(ASSET ${ASSETS}/Roboto-Medium.ttf ${CMAKE_CURRENT_SOURCE_DIR}/assets/material-color.txar ${CMAKE_CURRENT_SOURCE_DIR}/assets/material-surface.txar)

@@ -847,7 +847,7 @@ bool App::renderViews(XrTime displayTime, std::array<XrCompositionLayerProjectio
     if (m_growing) {
         m_growing = m_terrain->update();
         if (!m_growing) LOGI("Terrain finished, highest point %.3f m", m_terrain->maxHeight());
-        m_heightsChanged = true;
+        m_heightsChanged |= m_terrain->changed();
     }
     if (m_terrain && std::exchange(m_heightsChanged, false)) m_terrainRenderer->upload(frame.cmd, m_frameIndex, *m_terrain);
 

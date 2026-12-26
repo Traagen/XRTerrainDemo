@@ -43,6 +43,7 @@ private:
     void createNoDepth();
     void newTerrain(unsigned seed);
     void resetView();
+    void togglePage(Hud::Page page);
     void act(Hud::Action action);
     void updateHud(double time);
     void buildOverlay();

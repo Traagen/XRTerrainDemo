@@ -16,6 +16,8 @@ layout(set = 0, binding = 2) uniform Shading {
 layout(set = 0, binding = 3) uniform sampler2D lightMap;
 // Ground worn away, ground that settled, water that passed, and stones from cliffs above. See Erosion::describe.
 layout(set = 0, binding = 5) uniform sampler2D groundMap;
+// Thickness of the ice, how far it is above the snow line, and how far glaciers scoured the ground. See GlacialErosion::describe.
+layout(set = 0, binding = 6) uniform sampler2D iceMap;
 
 layout(location = 0) in vec2 inUv;
 layout(location = 1) in vec3 inPosition;  // metres
@@ -103,10 +105,18 @@ void main() {
     float scree = smoothstep(0.14, 0.34, stones + detail * 0.25) * smoothstep(0.10, 0.22, steepness) * (1.0 - smoothstep(0.60, 0.75, steepness));
     // Grass needs soil that stays in place, and does best where there is water.
     float soil = smoothstep(0.24, 0.42, slope + highland + worn * 0.10 - settled * 0.15 - water * 0.08);
+    // Glaciers leave bare rock behind on the slopes, and cover everything while they last.
+    vec4 frozen = texture(iceMap, inUv);
+    rock = max(rock, smoothstep(0.35, 0.60, slope + frozen.z * 0.12) * smoothstep(0.1, 0.4, frozen.z));
+    float ice = smoothstep(0.10, 0.30, frozen.x + detail * 0.15);
+    float firn = smoothstep(0.40, 0.60, frozen.y + patches * 0.15 + detail * 0.2);
+    snow = mix(snow, firn, ice);
+    float bare = ice * (1.0 - firn);
+    rock *= 1.0 - ice;
     rock *= 1.0 - snow;
-    scree *= (1.0 - snow) * (1.0 - rock);
-    soil *= (1.0 - snow) * (1.0 - rock) * (1.0 - scree);
-    float grass = (1.0 - snow) * (1.0 - rock) * (1.0 - scree) * (1.0 - soil);
+    scree *= (1.0 - snow) * (1.0 - rock) * (1.0 - ice);
+    soil *= (1.0 - snow) * (1.0 - rock) * (1.0 - scree) * (1.0 - ice);
+    float grass = (1.0 - snow) * (1.0 - ice) * (1.0 - rock) * (1.0 - scree) * (1.0 - soil);
     cover(kGrass, grass);
     // From dry ridges to damp valley floors.
     float damp = clamp(water * 1.2 + settled * 0.5 - highland * 1.5 + patches * 0.4, 0.0, 1.0);
@@ -114,10 +124,14 @@ void main() {
     cover(kSoil, soil);
     cover(kScree, scree);
     coverAllSides(kRock, rock);
-    cover(kSnow, snow);
+    cover(kSnow, snow + bare);
     color *= (1.0 + patches * 0.5) / total;
+    // Bare ice is blue-grey, with dirt on it where it is thin. Its bumps come from the snow's.
+    vec3 glacier = mix(vec3(0.20, 0.20, 0.19), vec3(0.33, 0.46, 0.54), smoothstep(0.2, 0.9, frozen.x + detail * 0.4)) * (1.0 + detail * 0.5);
+    color = mix(color, glacier, bare);
     normal = normalize(normal);
     roughness = clamp(roughness / total, 0.25, 1.0);
+    roughness = mix(roughness, 0.35, bare);
     openness /= total;
 
     const vec3 sunColor = vec3(3.5, 3.05, 2.45), skyColor = vec3(0.34, 0.45, 0.62);

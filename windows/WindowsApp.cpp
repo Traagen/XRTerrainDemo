@@ -364,11 +364,15 @@ void WindowsApp::onKey(WPARAM key) {
     case VK_NEXT: Hud::stepHeight(m_settings, -1); act(Hud::Action::Changed); break;
     case VK_SPACE:
     case 'R': act(Hud::Action::Regrow); break;
-    case 'G': m_hud.showGenerator(!m_hud.showsGenerator()); break;
+    case 'G': togglePage(Hud::Page::Generator); break;
+    case 'I': togglePage(Hud::Page::Glaciers); break;
     case 'P': m_hudInRoom = !m_hudInRoom; m_hud.leave(); break;
     case VK_HOME: resetView(); break;
     }
 }
+
+// Shows a page of the panel, or the first one if it is open already.
+void WindowsApp::togglePage(Hud::Page page) { m_hud.show(m_hud.page() == page ? Hud::Page::Terrain : page); }
 
 void WindowsApp::act(Hud::Action action) {
     if (action == Hud::Action::Regrow) {
@@ -467,7 +471,7 @@ void WindowsApp::buildOverlay() {
     const float pixel = 2 * std::tan(kHalfFov) * kHudDistance / float(m_extent.height), dpi = float(GetDpiForWindow(m_window)) / 96;
     XrPosef screen = camera;
     screen.position = transform(camera, {0, 0, -kHudDistance});
-    const char* help = "Drag: turn   Right drag: move   Wheel: zoom   Arrows: size   PgUp/PgDn: height   R: regrow   G: generator   P: panel in room   Home: reset view";
+    const char* help = "Drag: turn   Right drag: move   Wheel: zoom   Arrows: size   PgUp/PgDn: height   R: regrow   G: generator   I: glaciers   P: panel in room   Home: reset view";
     const float size = 13 * dpi, room = float(m_extent.width) - (kHudPixels + 3 * kHudMargin) * dpi;
     if (m_overlay->textWidth(help, size) < room)
         m_overlay->addText(screen, {(float(m_extent.width) / 2 - kHudMargin * dpi) * pixel, (kHudMargin * dpi - float(m_extent.height) / 2) * pixel}, size * pixel, 1, help, kHelp);
@@ -498,7 +502,7 @@ void WindowsApp::renderFrame() {
     VK_CHECK(vkBeginCommandBuffer(frame.cmd, &begin));
     if (m_growing) {
         m_growing = m_terrain->update();
-        m_heightsChanged = true;
+        m_heightsChanged |= m_terrain->changed();
         if (!m_growing) LOGI("Finished %.2f x %.2f m, highest point %.3f m", m_width, m_depth, m_terrain->maxHeight());
     }
     if (std::exchange(m_heightsChanged, false)) m_terrainRenderer->upload(frame.cmd, m_frameIndex, *m_terrain);

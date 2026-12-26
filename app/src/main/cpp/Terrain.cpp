@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <tuple>
 
 namespace {
 constexpr float kPi = 3.14159265f;
@@ -40,9 +41,11 @@ Terrain::Terrain(float widthMetres, float depthMetres, const GeneratorSettings& 
       m_settings(settings), m_heights(size_t(m_columns) * m_rows, 0.0f), m_seed(seed) {}
 
 bool Terrain::update() {
-    if (!growing()) return false;
+    m_changed = growing();
+    if (!m_changed) return false;
     if (m_iteration >= stepCount()) {
-        erode();
+        if (freezing()) freeze();
+        else erode();
         return true;
     }
     if (m_settings.method == GeneratorSettings::Method::Noise) {
@@ -67,20 +70,42 @@ unsigned Terrain::rainCount() const {
     return unsigned(std::lround(m_settings.erosion * kRainPerSample * m_heights.size() / Erosion::kBatch));
 }
 
+void Terrain::freeze() {
+    if (!m_glaciers) {
+        const GlacialErosion::Settings settings{m_settings.snowLine, m_settings.iceAge, m_settings.quarrying, m_settings.abrasion, m_settings.sliding, m_settings.keepIce};
+        m_unfrozen = m_heights;
+        m_glaciers = std::make_unique<GlacialErosion>(m_heights, m_columns, m_rows, m_width, m_depth, kUsualPeak * m_sizeScale * m_settings.height, settings);
+    }
+    m_changed = m_glaciers->update(m_heights);
+}
+
 void Terrain::erode() {
     if (!m_erosion) {
         m_uneroded = m_heights;
         m_erosion = std::make_unique<Erosion>(m_columns, m_rows, m_width / (m_columns - 1), kUsualPeak * m_sizeScale * m_settings.height, m_seed);
+        if (m_glaciers) {
+            std::vector<uint32_t> ice;
+            m_glaciers->describe(ice);
+            std::vector<uint8_t> covered(ice.size());
+            for (size_t i = 0; i < ice.size(); ++i) covered[i] = uint8_t(ice[i] & 0xff);
+            m_erosion->protect(std::move(covered));
+        }
     }
     const auto start = std::chrono::steady_clock::now();
     do m_erosion->run(m_heights, m_rain++);
     while (m_rain < rainCount() && std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count() < kFrameBudget);
 }
 
-void Terrain::undoErosion() {
+void Terrain::undoRain() {
     if (m_erosion) m_heights = m_uneroded;
     m_erosion.reset();
     m_rain = 0;
+}
+
+void Terrain::undoErosion() {
+    undoRain();
+    if (m_glaciers) m_heights = m_unfrozen;
+    m_glaciers.reset();
 }
 
 void Terrain::addFaults() {
@@ -102,6 +127,7 @@ void Terrain::restart() {
     m_iteration = 0;
     m_erosion.reset();
     m_rain = 0;
+    m_glaciers.reset();
     m_noise.reset();
 }
 
@@ -138,13 +164,27 @@ bool Terrain::needsRestart(const GeneratorSettings& settings) const {
     before.height = settings.height;
     before.speed = settings.speed;
     before.erosion = settings.erosion;
+    before.glaciers = settings.glaciers;
+    before.keepIce = settings.keepIce;
+    before.snowLine = settings.snowLine;
+    before.iceAge = settings.iceAge;
+    before.quarrying = settings.quarrying;
+    before.abrasion = settings.abrasion;
+    before.sliding = settings.sliding;
     // Fewer or more steps only matter from here on, unless there are already too many.
     if (m_iteration <= unsigned(settings.steps)) before.steps = settings.steps;
     return !(before == settings);
 }
 
+// Whether the ice age has to start over, from the terrain's first shape.
+bool Terrain::changesGlaciers(const GeneratorSettings& settings) const {
+    auto choices = [](const GeneratorSettings& s) { return std::tuple(s.keepIce, s.snowLine, s.iceAge, s.quarrying, s.abrasion, s.sliding); };
+    return settings.glaciers != m_settings.glaciers || (settings.glaciers && choices(settings) != choices(m_settings));
+}
+
 bool Terrain::appliesAtOnce(const GeneratorSettings& settings) const {
-    return !needsRestart(settings) || (settings.method == GeneratorSettings::Method::Noise && settings.method == m_settings.method);
+    if (!needsRestart(settings)) return !changesGlaciers(settings);
+    return settings.method == GeneratorSettings::Method::Noise && settings.method == m_settings.method;
 }
 
 bool Terrain::finishNoise() {
@@ -164,14 +204,18 @@ bool Terrain::apply(const GeneratorSettings& settings) {
         m_settings = settings;
         return finishNoise();
     }
+    const bool refreezes = changesGlaciers(settings);
     m_settings = settings;
     if (!restarts) {
-        // More rain can simply follow, but it can't be taken back, nor can faults be added after it.
-        if (m_rain > rainCount() || m_iteration < stepCount()) undoErosion();
+        // More rain can simply follow, but it can't be taken back, nor can glaciers or faults be added after it.
+        if (refreezes || m_iteration < stepCount()) undoErosion();
+        else if (m_rain > rainCount()) undoRain();
         if (scale != 1) {
             for (float& h : m_heights) h *= scale;
             for (float& h : m_uneroded) h *= scale;
+            for (float& h : m_unfrozen) h *= scale;
             if (m_erosion) m_erosion->rescale(scale);
+            if (m_glaciers) m_glaciers->rescale(scale);
         }
     } else {
         restart();
@@ -181,6 +225,11 @@ bool Terrain::apply(const GeneratorSettings& settings) {
 
 void Terrain::describeGround(std::vector<uint32_t>& texels) const {
     if (m_erosion) m_erosion->describe(texels);
+    else texels.assign(m_heights.size(), 0);
+}
+
+void Terrain::describeIce(std::vector<uint32_t>& texels) const {
+    if (m_glaciers) m_glaciers->describe(texels);
     else texels.assign(m_heights.size(), 0);
 }
 

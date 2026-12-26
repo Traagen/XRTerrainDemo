@@ -13,6 +13,8 @@ public:
     Erosion(unsigned columns, unsigned rows, float spacing, float unit, unsigned seed);
     // Only changes the measure. The ground keeps the marks of the rain so far.
     void rescale(float factor) { m_unit *= factor; m_spacing *= factor; }
+    // Keeps the rain from changing these samples, such as those under ice: anything but 0.
+    void protect(std::vector<uint8_t> samples) { m_protected = std::move(samples); }
     // The border always stays as it is.
     void run(std::vector<float>& heights, unsigned batch);
     // What the rain did to every sample, as RGBA8: ground worn away, ground that settled, water that
@@ -28,5 +30,6 @@ private:
     unsigned m_batches = 0;
     struct Marks { float worn = 0, settled = 0, water = 0, stones = 0; };
     std::vector<Marks> m_marks;
+    std::vector<uint8_t> m_protected;
     std::vector<Offset> m_brush;  // the cells that a drop takes ground from
 };

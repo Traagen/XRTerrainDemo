@@ -12,11 +12,11 @@ compile_shaders(terrain.vert terrain.frag overlay.vert overlay.frag occluder.ver
 
 set(GLUE ${ANDROID_NDK}/sources/android/native_app_glue)
 add_library(xrterrain SHARED
-    main.cpp App.cpp DepthSensor.cpp Erosion.cpp HandOccluder.cpp Hud.cpp LiveDepth.cpp OverlayRenderer.cpp Permissions.cpp SceneMesh.cpp SceneMeshRenderer.cpp SpectralNoise.cpp Surface.cpp SurfaceFinder.cpp Terrain.cpp TerrainLighting.cpp TerrainRenderer.cpp VulkanContext.cpp XrVulkanPlatform.cpp
+    main.cpp App.cpp DepthSensor.cpp Erosion.cpp GlacialErosion.cpp HandOccluder.cpp Hud.cpp IceFlow.cpp LiveDepth.cpp OverlayRenderer.cpp Permissions.cpp SceneMesh.cpp SceneMeshRenderer.cpp SpectralNoise.cpp Surface.cpp SurfaceFinder.cpp Terrain.cpp TerrainLighting.cpp TerrainRenderer.cpp VulkanContext.cpp XrVulkanPlatform.cpp
     ${GLUE}/android_native_app_glue.c ${SPV_FILES})
 # These do heavy per-frame work on large surfaces, so optimise them even in debug builds.
-set_source_files_properties(Erosion.cpp HandOccluder.cpp LiveDepth.cpp OverlayRenderer.cpp TerrainRenderer.cpp SceneMesh.cpp SceneMeshRenderer.cpp SpectralNoise.cpp Surface.cpp SurfaceFinder.cpp Terrain.cpp PROPERTIES COMPILE_OPTIONS -O2)
-set_source_files_properties(TerrainLighting.cpp PROPERTIES COMPILE_OPTIONS "-O3;-ffast-math")
+set_source_files_properties(Erosion.cpp GlacialErosion.cpp HandOccluder.cpp LiveDepth.cpp OverlayRenderer.cpp TerrainRenderer.cpp SceneMesh.cpp SceneMeshRenderer.cpp SpectralNoise.cpp Surface.cpp SurfaceFinder.cpp Terrain.cpp PROPERTIES COMPILE_OPTIONS -O2)
+set_source_files_properties(IceFlow.cpp TerrainLighting.cpp PROPERTIES COMPILE_OPTIONS "-O3;-ffast-math")
 target_include_directories(xrterrain PRIVATE ${GLUE} ${SPV_DIR})
 target_compile_options(xrterrain PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wno-missing-field-initializers>")
 # NativeActivity finds this entry point by name, so keep the linker from dropping it.

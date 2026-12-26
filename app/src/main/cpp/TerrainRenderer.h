@@ -40,10 +40,10 @@ private:
     uint32_t m_indexCount = 0;
     Buffer m_vertices, m_indices;
     std::array<Buffer, kFramesInFlight> m_staging, m_shading;
-    Image m_heightmap, m_light, m_ground, m_materialColor, m_materialSurface;
+    Image m_heightmap, m_light, m_ground, m_ice, m_materialColor, m_materialSurface;
     float m_heightScale = 1;
     TerrainLighting m_lighting;
-    std::vector<uint32_t> m_lightTexels, m_groundTexels;
+    std::vector<uint32_t> m_lightTexels, m_groundTexels, m_iceTexels;
     VkSampler m_mapSampler = VK_NULL_HANDLE, m_materialSampler = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_setLayout = VK_NULL_HANDLE;
     VkDescriptorPool m_descriptorPool = VK_NULL_HANDLE;

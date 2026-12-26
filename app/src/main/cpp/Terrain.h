@@ -1,5 +1,6 @@
 #pragma once
 #include "Erosion.h"
+#include "GlacialErosion.h"
 #include "SpectralNoise.h"
 #include <memory>
 #include <random>
@@ -27,10 +28,18 @@ struct GeneratorSettings {
     float features = 1;      // size of the largest hills, compared to the shorter side
     float valleys = 1.6f;    // above 1 widens the valleys and sharpens the peaks
 
+    // For an ice age before the rain; see GlacialErosion
+    bool glaciers = false;
+    bool keepIce = false;    // stop when the ice is at its largest
+    float snowLine = 0.45f;  // as a part of the highest peak
+    float iceAge = 1;        // times the usual length
+    float quarrying = 1, abrasion = 1, sliding = 1;  // times the usual
+
     bool operator==(const GeneratorSettings&) const = default;
 };
 
-// Heightmap grown over many frames, by fault formation or from filtered noise, and then eroded. Heights and extents
+// Heightmap grown over many frames, by fault formation or from filtered noise, and then eroded
+// by glaciers, if wanted, and by rain. Heights and extents
 // are in metres. The faults are ported from Terrain.cpp in HoloLensTerrainGenDemo.
 class Terrain {
 public:
@@ -40,15 +49,17 @@ public:
 
     // Runs the next steps. Returns false once the terrain is finished.
     bool update();
+    // Whether the last update changed the heights. It may have to wait for the glaciers.
+    bool changed() const { return m_changed; }
     // Flattens the terrain so that it grows again, with a different shape.
     void reset();
     // Rescales the terrain if only its height changed, and reshapes noise at once. Otherwise it
-    // grows again. The random numbers stay the same, so that the effect of a setting can be
+    // grows again, though other glaciers only need to start over from the shape. The random numbers stay the same, so that the effect of a setting can be
     // compared. Returns whether it is growing.
     bool apply(const GeneratorSettings& settings);
     // Whether applying these keeps the terrain visible, so that it can follow a slider.
     bool appliesAtOnce(const GeneratorSettings& settings) const;
-    // Completes noise without growing it, except for the erosion. Faults take too long for that. Returns whether it is still growing.
+    // Completes noise without growing it, except for the glaciers and the rain. Faults take too long for that. Returns whether it is still growing.
     bool finishNoise();
 
     float width() const { return m_width; }
@@ -59,6 +70,8 @@ public:
     const std::vector<float>& heights() const { return m_heights; }
     // The marks that the erosion left on every sample; see Erosion::describe. All 0 before it.
     void describeGround(std::vector<uint32_t>& texels) const;
+    // What the glaciers did; see GlacialErosion::describe. All 0 without them.
+    void describeIce(std::vector<uint32_t>& texels) const;
     float maxHeight() const;
     // Height at a position in metres from the corner, or 0 outside the terrain.
     float heightAt(float x, float y) const;
@@ -72,11 +85,15 @@ private:
 
     unsigned stepCount() const;
     unsigned rainCount() const;
-    bool growing() const { return m_iteration < stepCount() || m_rain < rainCount(); }
+    bool freezing() const { return m_settings.glaciers && !(m_glaciers && m_glaciers->finished()); }
+    bool growing() const { return m_iteration < stepCount() || freezing() || m_rain < rainCount(); }
+    void freeze();
     void erode();
-    void undoErosion();
+    void undoRain();
+    void undoErosion();  // the glaciers too
     void restart();
     bool needsRestart(const GeneratorSettings& settings) const;
+    bool changesGlaciers(const GeneratorSettings& settings) const;
     void addFaults();
     void evaluateNoise();
     float edgeFalloff(unsigned x, unsigned y) const;
@@ -92,11 +109,14 @@ private:
     // Made when first needed. The full noise is between these two values.
     std::unique_ptr<SpectralNoise> m_noise;
     float m_noiseLow = 0, m_noiseHigh = 1;
-    // Its result is proportional to the height too. The heights from before it are kept, to start again from.
+    // Their results are proportional to the height too. The heights from before each are kept, to start again from.
+    std::unique_ptr<GlacialErosion> m_glaciers;
+    std::vector<float> m_unfrozen;
     std::unique_ptr<Erosion> m_erosion;
     std::vector<float> m_uneroded;
     unsigned m_rain = 0;  // batches of drops so far
     unsigned m_seed;
     std::mt19937 m_random;
     unsigned m_iteration = 0;
+    bool m_changed = false;
 };
