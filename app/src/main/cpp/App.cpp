@@ -1,4 +1,5 @@
 #include "App.h"
+#include "Permissions.h"
 #include "XrMath.h"
 #include <algorithm>
 #include <cstring>
@@ -11,28 +12,29 @@ constexpr auto kViewType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
 constexpr VkSampleCountFlagBits kSamples = VK_SAMPLE_COUNT_4_BIT;
 constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
 
-// Until it can be placed on a real surface, the terrain floats ahead of and below the
-// position the wearer's head was in at launch.
-constexpr float kTerrainWidth = 1.0f, kTerrainDepth = 0.75f;
-constexpr XrVector3f kTerrainCentre{0.0f, -0.45f, -1.2f};
+// Used only if the user doesn't allow surface detection: the terrain floats ahead of and
+// below the position their head was in at launch.
+constexpr float kFloatingWidth = 1.0f, kFloatingDepth = 0.75f;
+constexpr XrPosef kFloatingPose{{0, 0, 0, 1}, {0.0f, -0.45f, -1.2f}};
 
-// Regenerating takes a deliberate gesture, so that typing or resting fingers don't set it off:
-// point at the terrain, pinch, and hold. Separate thresholds stop a loose pinch from flickering.
+// Larger surfaces get a terrain of this size, centred where the user points.
+constexpr float kMaxTerrainSize = 2.5f, kMinTerrainSize = 0.15f;
+
+// Actions take a deliberate gesture, so that typing or resting fingers don't set them off:
+// point at the target, pinch, and hold. Separate thresholds stop a loose pinch from flickering.
 constexpr float kPinchPress = 0.8f, kPinchRelease = 0.5f;
-constexpr XrDuration kPinchHold = 500'000'000;  // nanoseconds
+constexpr XrDuration kPinchHold = 500'000'000;       // nanoseconds, to place or regrow the terrain
+constexpr XrDuration kReselectHold = 2'000'000'000;  // keep holding, to choose another surface
+// Only the hand aiming nearest to where the user looks is used, so that the other can rest. Its
+// target must be within the angle below, and the other hand must be nearer by the margin to take over.
+constexpr float kMaxGazeAngle = 0.4f, kSwitchMargin = 0.09f;  // radians, about 23 and 5 degrees
 constexpr float kAimMargin = 0.15f;  // metres around the terrain that still count as pointing at it
+constexpr uint32_t kMaxPermissionRequests = 5;
+constexpr double kMeshInterval = 1.0, kMeshLogInterval = 10.0;  // seconds
 
-// Terrain space (z up, origin at a corner) to world space (y up, centred on kTerrainCentre).
-Mat4 terrainToWorld() {
-    Mat4 m;
-    m.m[0] = 1; m.m[1] = 0; m.m[2] = 0;
-    m.m[4] = 0; m.m[5] = 0; m.m[6] = -1;
-    m.m[8] = 0; m.m[9] = 1; m.m[10] = 0;
-    m.m[12] = kTerrainCentre.x - kTerrainWidth / 2;
-    m.m[13] = kTerrainCentre.y;
-    m.m[14] = kTerrainCentre.z + kTerrainDepth / 2;
-    return m;
-}
+constexpr Color kSurfaceEdge{0.1f, 0.4f, 1.0f, 0.8f};
+constexpr Color kPreviewFill{0.1f, 0.6f, 0.2f, 0.3f}, kPreviewEdge{0.4f, 1.0f, 0.5f, 1.0f};
+constexpr Color kPointer{0.7f, 0.85f, 1.0f, 0.7f}, kReselect{1.0f, 0.55f, 0.1f, 1.0f};
 
 double now() {
     timespec t;
@@ -62,14 +64,23 @@ App::App(android_app* app) : m_app(app) {
         VK_CHECK(vkCreateFence(m_vk->device, &fence, nullptr, &m_frames[i].fence));
     }
 
-    m_terrain = std::make_unique<Terrain>(kTerrainWidth, kTerrainDepth);
-    m_renderer = std::make_unique<TerrainRenderer>(*m_vk, app->activity->assetManager, m_renderPass, kSamples, *m_terrain);
+    m_terrainRenderer = std::make_unique<TerrainRenderer>(*m_vk, app->activity->assetManager, m_renderPass, kSamples);
+    m_overlay = std::make_unique<OverlayRenderer>(*m_vk, m_renderPass, kSamples);
+    m_sceneMeshRenderer = std::make_unique<SceneMeshRenderer>(*m_vk, m_renderPass, kSamples);
+
+    app->userData = this;
+    app->onAppCmd = [](android_app* a, int32_t command) { static_cast<App*>(a->userData)->onAppCommand(command); };
     LOGI("Ready");
 }
 
 App::~App() {
+    m_app->onAppCmd = nullptr;
     vkDeviceWaitIdle(m_vk->device);
-    m_renderer.reset();
+    m_terrainRenderer.reset();
+    m_overlay.reset();
+    m_sceneMeshRenderer.reset();
+    m_sceneMesh.reset();
+    if (m_terrainAnchor) xrDestroySpace(m_terrainAnchor);
     for (auto& f : m_frames) vkDestroyFence(m_vk->device, f.fence, nullptr);
     for (auto f : m_framebuffers) vkDestroyFramebuffer(m_vk->device, f, nullptr);
     for (auto v : m_swapchainViews) vkDestroyImageView(m_vk->device, v, nullptr);
@@ -77,6 +88,7 @@ App::~App() {
     m_vk->destroy(m_msaaDepth);
     vkDestroyRenderPass(m_vk->device, m_renderPass, nullptr);
     xrDestroySwapchain(m_swapchain);
+    xrDestroySpace(m_viewSpace);
     xrDestroySpace(m_space);
     xrDestroySession(m_session);
     xrDestroyActionSet(m_actionSet);
@@ -94,7 +106,8 @@ void App::createInstance() {
     XR_CHECK(initializeLoader(reinterpret_cast<XrLoaderInitInfoBaseHeaderKHR*>(&loaderInfo)));
 
     const char* extensions[] = {XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME,
-                                XR_EXT_HAND_INTERACTION_EXTENSION_NAME};
+                                XR_EXT_HAND_INTERACTION_EXTENSION_NAME, XR_ANDROID_TRACKABLES_EXTENSION_NAME,
+                                XR_ANDROID_SCENE_MESHING_EXTENSION_NAME};
     XrInstanceCreateInfoAndroidKHR androidInfo{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
     androidInfo.applicationVM = m_app->activity->vm;
     androidInfo.applicationActivity = m_app->activity->clazz;
@@ -109,6 +122,8 @@ void App::createInstance() {
     XrSystemGetInfo systemInfo{XR_TYPE_SYSTEM_GET_INFO};
     systemInfo.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
     XR_CHECK(xrGetSystem(m_instance, &systemInfo, &m_system));
+    m_meshingSupported = SceneMesh::isSupported(m_instance, m_system);
+    m_createAnchor = xrFunction<PFN_xrCreateAnchorSpaceANDROID>(m_instance, "xrCreateAnchorSpaceANDROID");
 
     // Prefer additive, which is how see-through glasses such as the Aura (and the HoloLens)
     // work. Video passthrough headsets offer alpha blending instead.
@@ -136,6 +151,8 @@ void App::createSession() {
     space.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
     space.poseInReferenceSpace.orientation.w = 1;
     XR_CHECK(xrCreateReferenceSpace(m_session, &space, &m_space));
+    space.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
+    XR_CHECK(xrCreateReferenceSpace(m_session, &space, &m_viewSpace));
 }
 
 void App::createActions() {
@@ -161,9 +178,9 @@ void App::createActions() {
         XR_CHECK(xrCreateAction(m_actionSet, &info, &action));
         return action;
     };
-    m_pinch = createAction(XR_ACTION_TYPE_FLOAT_INPUT, "pinch", "Regenerate terrain (hold)");
+    m_pinch = createAction(XR_ACTION_TYPE_FLOAT_INPUT, "pinch", "Place or regenerate terrain (hold)");
     m_pinchReady = createAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "pinch_ready", "Hand ready to pinch");
-    m_aim = createAction(XR_ACTION_TYPE_POSE_INPUT, "aim", "Point at terrain");
+    m_aim = createAction(XR_ACTION_TYPE_POSE_INPUT, "aim", "Point");
 
     auto suggest = [&](const char* profile, const std::vector<std::pair<XrAction, std::string>>& inputs) {
         std::vector<XrActionSuggestedBinding> bindings;
@@ -181,11 +198,12 @@ void App::createActions() {
 
     for (size_t i = 0; i < m_hands.size(); ++i) {
         m_hands[i].path = handPaths[i];
+        m_hands[i].name = i == 0 ? "left" : "right";
         XrActionSpaceCreateInfo space{XR_TYPE_ACTION_SPACE_CREATE_INFO};
         space.action = m_aim;
         space.subactionPath = handPaths[i];
         space.poseInActionSpace.orientation.w = 1;
-        XR_CHECK(xrCreateActionSpace(m_session, &space, &m_hands[i].aim));
+        XR_CHECK(xrCreateActionSpace(m_session, &space, &m_hands[i].aimSpace));
     }
 
     XrSessionActionSetsAttachInfo attach{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
@@ -350,6 +368,9 @@ void App::onSessionState(XrSessionState state) {
         m_framesSinceLog = 0;
         break;
     }
+    case XR_SESSION_STATE_FOCUSED:
+        startSensing();
+        break;
     case XR_SESSION_STATE_STOPPING:
         m_running = false;
         XR_CHECK(xrEndSession(m_session));
@@ -372,7 +393,36 @@ void App::pollInput(XrTime displayTime) {
     sync.activeActionSets = &active;
     XR_CHECK(xrSyncActions(m_session, &sync));  // without focus this succeeds and actions read as inactive
 
+    updateAims(displayTime);
     for (Hand& hand : m_hands) updateHand(hand, displayTime);
+}
+
+// Finds what the hands point at, and picks the one in use.
+void App::updateAims(XrTime displayTime) {
+    // A hand that is pinching a target keeps control until it lets go.
+    const bool busy = m_activeHand && m_activeHand->pinching && m_activeHand->aim.target != Target::None;
+    XrSpaceLocation head{XR_TYPE_SPACE_LOCATION};
+    XR_CHECK(xrLocateSpace(m_viewSpace, m_space, displayTime, &head));
+    const XrSpaceLocationFlags valid = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    const bool headValid = (head.locationFlags & valid) == valid;
+    const XrVector3f gaze = transformDirection(fromPose(head.pose), {0, 0, -1});
+
+    Hand* best = nullptr;
+    float bestAngle = kMaxGazeAngle;
+    for (Hand& hand : m_hands) {
+        if (hand.pinching) continue;  // the target is fixed
+        hand.aim = busy || !headValid ? Aim{} : findTarget(hand, displayTime);
+        if (hand.aim.target == Target::None) continue;
+        const float cosine = dot(gaze, normalize(hand.aim.point - head.pose.position));
+        const float angle = std::acos(std::clamp(cosine, -1.0f, 1.0f));
+        if (angle > kMaxGazeAngle) continue;
+        const float score = &hand == m_activeHand ? angle - kSwitchMargin : angle;
+        if (score < bestAngle) { bestAngle = score; best = &hand; }
+    }
+    if (busy) return;
+    if (best) m_activeHand = best;
+    for (Hand& hand : m_hands)
+        if (&hand != best && !hand.pinching) hand.aim = {};
 }
 
 void App::updateHand(Hand& hand, XrTime displayTime) {
@@ -384,6 +434,7 @@ void App::updateHand(Hand& hand, XrTime displayTime) {
     const float value = pinch.isActive ? pinch.currentState : 0.0f;
 
     if (!hand.pinching) {
+        hand.held = 0;
         if (value < kPinchPress) return;
         get.action = m_pinchReady;
         XrActionStateBoolean ready{XR_TYPE_ACTION_STATE_BOOLEAN};
@@ -391,44 +442,230 @@ void App::updateHand(Hand& hand, XrTime displayTime) {
         hand.pinching = true;
         hand.used = false;
         hand.ready = !ready.isActive || ready.currentState;  // controllers don't report readiness
-        hand.onTerrain = pointsAtTerrain(hand, displayTime);
         hand.pinchStart = displayTime;
         return;
     }
 
-    const XrDuration held = displayTime - hand.pinchStart;
+    hand.held = displayTime - hand.pinchStart;
     if (value < kPinchRelease) {
         hand.pinching = false;
-        if (!hand.used) LOGI("Pinch ignored: held %.2f s, on terrain %d, ready %d", held * 1e-9, hand.onTerrain, hand.ready);
-    } else if (!hand.used && hand.onTerrain && hand.ready && held >= kPinchHold) {
-        LOGI("Regenerating terrain");
+        if (!hand.used) LOGI("Pinch ignored: %s hand held %.2f s, target %d, ready %d", hand.name, hand.held * 1e-9, int(hand.aim.target), hand.ready);
+        return;
+    }
+    if (!hand.ready) return;
+    // The other hand may have placed or removed the terrain since this pinch began.
+    const bool targetExists = hand.aim.target == Target::Terrain ? m_terrain != nullptr
+                            : hand.aim.target == Target::Surface && m_terrain == nullptr;
+    if (!targetExists) {
+        hand.aim.target = Target::None;
+    } else if (!hand.used && hand.held >= kPinchHold) {
         hand.used = true;
-        m_terrain->reset();
-        m_growing = true;
+        LOGI("Pinch by %s hand", hand.name);
+        if (hand.aim.target == Target::Surface) {
+            placeTerrain(hand.aim.placement, displayTime);
+            hand.aim.target = Target::None;  // holding on shouldn't act on the new terrain
+        } else {
+            LOGI("Regenerating terrain");
+            m_terrain->reset();
+            m_growing = true;
+        }
+    } else if (hand.used && m_sceneMesh && hand.held >= kReselectHold) {
+        chooseAnotherSurface();
+        hand.aim.target = Target::None;
     }
 }
 
-// Casts the hand's aim ray against the terrain's bounding box, in terrain space.
-bool App::pointsAtTerrain(const Hand& hand, XrTime displayTime) const {
+App::Aim App::findTarget(const Hand& hand, XrTime displayTime) const {
+    Aim aim;
     XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
-    XR_CHECK(xrLocateSpace(hand.aim, m_space, displayTime, &location));
+    XR_CHECK(xrLocateSpace(hand.aimSpace, m_space, displayTime, &location));
     const XrSpaceLocationFlags valid = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
-    if ((location.locationFlags & valid) != valid) return false;
+    if ((location.locationFlags & valid) != valid) return aim;
+    aim.origin = location.pose.position;
+    const XrVector3f forward = transformDirection(fromPose(location.pose), {0, 0, -1});
 
-    const Mat4 aim = rigidInverse(terrainToWorld()) * fromPose(location.pose);
-    const float high[3] = {m_terrain->width() + kAimMargin, m_terrain->depth() + kAimMargin, m_terrain->maxHeight() + kAimMargin};
-    float enter = 0, leave = INFINITY;
-    for (int axis = 0; axis < 3; ++axis) {
-        const float origin = aim.m[12 + axis], direction = -aim.m[8 + axis];  // aim poses point along -z
-        if (std::abs(direction) < 1e-6f) {
-            if (origin < -kAimMargin || origin > high[axis]) return false;
-            continue;
+    if (m_terrain) {
+        // Clip the ray to a box around the terrain, in terrain space.
+        const Mat4 toTerrain = rigidInverse(terrainToWorld());
+        const XrVector3f origin = transformPoint(toTerrain, aim.origin), direction = transformDirection(toTerrain, forward);
+        const float o[3] = {origin.x, origin.y, origin.z}, d[3] = {direction.x, direction.y, direction.z};
+        const float high[3] = {m_terrain->width() + kAimMargin, m_terrain->depth() + kAimMargin, m_terrain->maxHeight() + kAimMargin};
+        float enter = 0, leave = INFINITY;
+        for (int axis = 0; axis < 3; ++axis) {
+            if (std::abs(d[axis]) < 1e-6f) {
+                if (o[axis] < -kAimMargin || o[axis] > high[axis]) return aim;
+                continue;
+            }
+            const float a = (-kAimMargin - o[axis]) / d[axis], b = (high[axis] - o[axis]) / d[axis];
+            enter = std::max(enter, std::min(a, b));
+            leave = std::min(leave, std::max(a, b));
         }
-        const float a = (-kAimMargin - origin) / direction, b = (high[axis] - origin) / direction;
-        enter = std::max(enter, std::min(a, b));
-        leave = std::min(leave, std::max(a, b));
+        if (enter > leave) return aim;
+        aim.target = Target::Terrain;
+        // Put the reticle on the ground if the ray reaches it, or where it enters the box if not.
+        aim.point = aim.origin + forward * enter;
+        for (float t = enter; t < leave; t += 0.01f) {
+            const XrVector3f p = origin + direction * t;
+            const bool above = p.x >= 0 && p.y >= 0 && p.x <= m_terrain->width() && p.y <= m_terrain->depth();
+            if (above && p.z <= m_terrain->heightAt(p.x, p.y)) {
+                aim.point = aim.origin + forward * t;
+                break;
+            }
+        }
+        return aim;
     }
-    return enter <= leave;
+
+    float nearest = INFINITY;
+    for (const Surface& surface : m_surfaces) {
+        const Mat4 toSurface = rigidInverse(fromPose(surface.pose()));
+        const XrVector3f origin = transformPoint(toSurface, aim.origin), direction = transformDirection(toSurface, forward);
+        if (origin.y <= 0 || direction.y >= -1e-4f) continue;  // only from above
+        const float t = -origin.y / direction.y;
+        const XrVector3f hit = origin + direction * t;
+        if (t >= nearest || !surface.contains(hit.x, hit.z)) continue;
+        // This surface hides any behind it, even if there is no room for a terrain here.
+        nearest = t;
+        aim.target = Target::None;
+        const Surface::Rectangle fit = surface.fitRectangle(hit.x, hit.z, kMaxTerrainSize);
+        if (fit.width < kMinTerrainSize || fit.depth < kMinTerrainSize) continue;
+        aim.target = Target::Surface;
+        aim.point = aim.origin + forward * t;
+        Placement& p = aim.placement;
+        p.width = fit.width;
+        p.depth = fit.depth;
+        p.pose = surface.pose();
+        p.pose.position = transform(surface.pose(), {fit.x, 0, fit.z});
+    }
+    return aim;
+}
+
+void App::onAppCommand(int32_t command) {
+    // A permission prompt pauses the app, so coming back means that the prompt has closed.
+    if (command != APP_CMD_RESUME || !m_prompting) return;
+    m_prompting = false;
+    startSensing();
+}
+
+// Starts reading the room, asking for permission first if needed. Reopening the app from the
+// launcher closes the prompt without an answer, so that case asks again.
+void App::startSensing() {
+    if (m_prompting || m_sceneMesh || m_terrain) return;
+    if (m_meshingSupported && hasPermission(m_app->activity, SceneMesh::kPermission)) {
+        m_sceneMesh = std::make_unique<SceneMesh>(m_instance, m_system, m_session);
+        return;
+    }
+    const bool declined = m_permissionRequests > 0 && wasPermissionDeclined(m_app->activity, SceneMesh::kPermission);
+    if (!m_meshingSupported || declined || m_permissionRequests >= kMaxPermissionRequests) {
+        LOGI("Surface detection isn't available");
+        placeFloatingTerrain();
+        return;
+    }
+    ++m_permissionRequests;
+    LOGI("Asking to read the room (%u)", m_permissionRequests);
+    m_prompting = true;
+    requestPermission(m_app->activity, SceneMesh::kPermission);
+}
+
+void App::updateSurfaces(XrTime displayTime) {
+    const double start = now();
+    if (!m_sceneMesh || m_terrain || start - m_lastMeshTime < kMeshInterval) return;
+    m_lastMeshTime = start;
+    XrSpaceLocation head{XR_TYPE_SPACE_LOCATION};
+    XR_CHECK(xrLocateSpace(m_viewSpace, m_space, displayTime, &head));
+    if (!(head.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT)) return;
+    if (!m_sceneMesh->update(m_space, displayTime, head.pose.position)) return;
+    const double read = now();
+    m_sceneMeshRenderer->setMesh(m_sceneMesh->submeshes());
+    std::vector<Surface> surfaces = findSurfaces(m_sceneMesh->submeshes());
+    keepUnchanged(surfaces, m_surfaces);
+    m_surfaces = std::move(surfaces);
+    const double found = now();
+
+    if (start - m_lastMeshLog < kMeshLogInterval) return;
+    m_lastMeshLog = start;
+#ifndef NDEBUG
+    m_sceneMesh->save((std::string(m_app->activity->internalDataPath) + "/room.mesh").c_str());
+#endif
+    LOGI("Room mesh has %zu blocks, read in %.1f ms; %zu surfaces found in %.1f ms", m_sceneMesh->submeshes().size(),
+         (read - start) * 1e3, m_surfaces.size(), (found - read) * 1e3);
+    for (const Surface& s : m_surfaces) LOGI("  %.2f m2 at %.2f, %.2f, %.2f", s.area(), s.pose().position.x, s.pose().position.y, s.pose().position.z);
+}
+
+// Follows the anchor, which stays fixed to the room as tracking improves.
+void App::updateAnchor(XrTime displayTime) {
+    if (!m_terrainAnchor) return;
+    XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
+    XR_CHECK(xrLocateSpace(m_terrainAnchor, m_space, displayTime, &location));
+    const XrSpaceLocationFlags valid = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    if ((location.locationFlags & valid) == valid) m_terrainPose = location.pose;  // otherwise keep the last one
+}
+
+void App::setTerrain(float width, float depth, const XrPosef& pose) {
+    m_terrain = std::make_unique<Terrain>(width, depth);
+    m_terrainRenderer->setTerrain(*m_terrain);
+    m_terrainPose = pose;
+    m_growing = true;
+    LOGI("Growing a %.2f x %.2f m terrain", width, depth);
+}
+
+void App::placeTerrain(const Placement& placement, XrTime displayTime) {
+    setTerrain(placement.width, placement.depth, placement.pose);
+    XrAnchorSpaceCreateInfoANDROID info{XR_TYPE_ANCHOR_SPACE_CREATE_INFO_ANDROID};
+    info.space = m_space;
+    info.time = displayTime;
+    info.pose = placement.pose;
+    info.trackable = XR_NULL_TRACKABLE_ANDROID;
+    const XrResult result = m_createAnchor(m_session, &info, &m_terrainAnchor);
+    if (XR_SUCCEEDED(result)) return;
+    LOGE("Could not anchor the terrain (%d), so it may drift", result);
+    m_terrainAnchor = XR_NULL_HANDLE;
+}
+
+void App::placeFloatingTerrain() { setTerrain(kFloatingWidth, kFloatingDepth, kFloatingPose); }
+
+void App::chooseAnotherSurface() {
+    LOGI("Choosing another surface");
+    m_terrain.reset();
+    m_growing = false;
+    if (m_terrainAnchor) XR_CHECK(xrDestroySpace(m_terrainAnchor));
+    m_terrainAnchor = XR_NULL_HANDLE;
+    m_lastMeshTime = 0;
+}
+
+// Terrain space is z up with its origin at a corner; m_terrainPose is y up at the centre.
+Mat4 App::terrainToWorld() const {
+    Mat4 m;
+    m.m[5] = 0; m.m[6] = -1;
+    m.m[9] = 1; m.m[10] = 0;
+    m.m[12] = -m_terrain->width() / 2;
+    m.m[14] = m_terrain->depth() / 2;
+    return fromPose(m_terrainPose) * m;
+}
+
+void App::buildOverlay(XrVector3f eye) {
+    m_overlay->clear();
+    if (!m_terrain)
+        for (const Surface& s : m_surfaces)
+            if (s.pose().position.y < eye.y) m_overlay->addOutline(s, 0.008f, kSurfaceEdge);  // higher ones can't be chosen
+
+    for (const Hand& hand : m_hands) {
+        const Aim& aim = hand.aim;
+        if (aim.target == Target::None) continue;
+        if (aim.target == Target::Surface) {
+            XrPosef pose = aim.placement.pose;
+            pose.position = transform(pose, {0, 0.004f, 0});  // clear of the surface's own outline
+            m_overlay->addRectangle(pose, aim.placement.width, aim.placement.depth, 0.015f, kPreviewFill, kPreviewEdge);
+        }
+        // Lift the reticle off the ground so that it isn't half buried.
+        const XrVector3f point = aim.point + normalize(eye - aim.point) * 0.02f;
+        m_overlay->addLine(aim.origin, point, eye, 0.003f, kPointer);
+        m_overlay->addRing(point, eye, 0.018f, 0.003f, 1, kPointer);
+        if (!hand.pinching) continue;
+        if (!hand.used)
+            m_overlay->addRing(point, eye, 0.028f, 0.007f, float(hand.held) / kPinchHold, kPreviewEdge);
+        else if (m_sceneMesh)
+            m_overlay->addRing(point, eye, 0.028f, 0.007f, float(hand.held - kPinchHold) / (kReselectHold - kPinchHold), kReselect);
+    }
 }
 
 void App::logInteractionProfiles() {
@@ -449,6 +686,8 @@ void App::renderFrame() {
     XrFrameState state{XR_TYPE_FRAME_STATE};
     XR_CHECK(xrWaitFrame(m_session, nullptr, &state));
     XR_CHECK(xrBeginFrame(m_session, nullptr));
+    updateSurfaces(state.predictedDisplayTime);
+    updateAnchor(state.predictedDisplayTime);
     pollInput(state.predictedDisplayTime);
 
     std::array<XrCompositionLayerProjectionView, 2> views;
@@ -497,14 +736,13 @@ bool App::renderViews(XrTime displayTime, std::array<XrCompositionLayerProjectio
 
     if (m_growing) {
         m_growing = m_terrain->update();
-        if (m_growing) m_renderer->upload(frame.cmd, m_frameIndex, *m_terrain);
+        if (m_growing) m_terrainRenderer->upload(frame.cmd, m_frameIndex, *m_terrain);
         else LOGI("Terrain finished, highest point %.3f m", m_terrain->maxHeight());
     }
 
-    const Mat4 model = terrainToWorld();
-    std::array<Mat4, 2> matrices;
+    std::array<Mat4, 2> viewProjection;
     for (uint32_t eye = 0; eye < 2; ++eye) {
-        matrices[eye] = projection(views[eye].fov, 0.05f, 50.0f) * rigidInverse(fromPose(views[eye].pose)) * model;
+        viewProjection[eye] = projection(views[eye].fov, 0.05f, 50.0f) * rigidInverse(fromPose(views[eye].pose));
         layerViews[eye] = {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
         layerViews[eye].pose = views[eye].pose;
         layerViews[eye].fov = views[eye].fov;
@@ -526,7 +764,13 @@ bool App::renderViews(XrTime displayTime, std::array<XrCompositionLayerProjectio
     const VkRect2D scissor{{0, 0}, m_extent};
     vkCmdSetViewport(frame.cmd, 0, 1, &viewport);
     vkCmdSetScissor(frame.cmd, 0, 1, &scissor);
-    m_renderer->draw(frame.cmd, matrices);
+    if (m_terrain) {
+        const Mat4 model = terrainToWorld();
+        m_terrainRenderer->draw(frame.cmd, {viewProjection[0] * model, viewProjection[1] * model});
+    }
+    if (!m_terrain) m_sceneMeshRenderer->draw(frame.cmd, m_frameIndex, viewProjection);
+    buildOverlay((views[0].pose.position + views[1].pose.position) * 0.5f);
+    m_overlay->draw(frame.cmd, m_frameIndex, viewProjection);
     vkCmdEndRenderPass(frame.cmd);
     VK_CHECK(vkEndCommandBuffer(frame.cmd));
 

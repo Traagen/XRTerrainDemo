@@ -54,3 +54,23 @@ inline Mat4 projection(const XrFovf& fov, float nearZ, float farZ) {
     p.m[15] = 0;
     return p;
 }
+
+inline XrVector3f operator+(XrVector3f a, XrVector3f b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+inline XrVector3f operator-(XrVector3f a, XrVector3f b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+inline XrVector3f operator*(XrVector3f a, float s) { return {a.x * s, a.y * s, a.z * s}; }
+inline float dot(XrVector3f a, XrVector3f b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+inline XrVector3f cross(XrVector3f a, XrVector3f b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+inline XrVector3f normalize(XrVector3f a) {
+    const float length = std::sqrt(dot(a, a));
+    return length > 1e-6f ? a * (1 / length) : XrVector3f{0, 0, 0};
+}
+
+inline XrVector3f transformPoint(const Mat4& m, XrVector3f p) {
+    return {m.m[0] * p.x + m.m[4] * p.y + m.m[8] * p.z + m.m[12],
+            m.m[1] * p.x + m.m[5] * p.y + m.m[9] * p.z + m.m[13],
+            m.m[2] * p.x + m.m[6] * p.y + m.m[10] * p.z + m.m[14]};
+}
+inline XrVector3f transformDirection(const Mat4& m, XrVector3f d) {
+    return transformPoint(m, d) - XrVector3f{m.m[12], m.m[13], m.m[14]};
+}
+inline XrVector3f transform(const XrPosef& pose, XrVector3f p) { return transformPoint(fromPose(pose), p); }

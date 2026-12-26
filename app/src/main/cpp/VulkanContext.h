@@ -1,6 +1,7 @@
 #pragma once
 #include "Common.h"
 #include <functional>
+#include <vector>
 
 struct Buffer {
     VkBuffer handle = VK_NULL_HANDLE;
@@ -24,6 +25,23 @@ struct ImageDesc {
     VkImageViewType viewType = VK_IMAGE_VIEW_TYPE_2D;
 };
 
+struct ShaderCode {
+    const uint32_t* words = nullptr;
+    size_t bytes = 0;
+};
+
+struct PipelineDesc {
+    VkRenderPass renderPass = VK_NULL_HANDLE;
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+    ShaderCode vertexShader, fragmentShader;
+    uint32_t vertexStride = 0;
+    std::vector<VkVertexInputAttributeDescription> attributes;
+    VkCullModeFlags cullMode = VK_CULL_MODE_BACK_BIT;
+    bool blend = false;  // blended shapes are depth tested but don't write depth
+    bool wireframe = false;
+};
+
 // The Vulkan device picked by the OpenXR runtime, plus small allocation helpers.
 class VulkanContext {
 public:
@@ -34,6 +52,7 @@ public:
 
     Buffer createMappedBuffer(VkDeviceSize size, VkBufferUsageFlags usage) const;
     Image createImage(const ImageDesc& desc) const;
+    VkPipeline createPipeline(const PipelineDesc& desc) const;
     void destroy(Buffer& buffer) const;
     void destroy(Image& image) const;
     // Records and submits commands, then waits for them. For loading only.

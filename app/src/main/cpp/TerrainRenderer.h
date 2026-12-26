@@ -11,20 +11,24 @@ constexpr uint32_t kFramesInFlight = 2;
 class TerrainRenderer {
 public:
     TerrainRenderer(const VulkanContext& vk, AAssetManager* assets, VkRenderPass renderPass,
-                    VkSampleCountFlagBits samples, const Terrain& terrain);
+                    VkSampleCountFlagBits samples);
     ~TerrainRenderer();
     TerrainRenderer(const TerrainRenderer&) = delete;
     TerrainRenderer& operator=(const TerrainRenderer&) = delete;
 
+    // Builds the grid for a terrain of a new size. Waits for the GPU, so expect a short hitch.
+    void setTerrain(const Terrain& terrain);
     // Copies the heights to the GPU. Call outside a render pass, once per changed frame.
     void upload(VkCommandBuffer cmd, uint32_t frame, const Terrain& terrain);
     void draw(VkCommandBuffer cmd, const std::array<Mat4, 2>& modelViewProjection) const;
 
 private:
+    void destroyTerrain();
     void createGrid(const Terrain& terrain);
     void createHeightmap(const Terrain& terrain);
     void loadDiffuse(AAssetManager* assets);
     void createDescriptors();
+    void bindImage(uint32_t binding, VkSampler sampler, VkImageView view) const;
     void createPipeline(VkRenderPass renderPass, VkSampleCountFlagBits samples);
 
     const VulkanContext& m_vk;

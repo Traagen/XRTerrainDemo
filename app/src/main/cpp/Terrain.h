@@ -20,6 +20,8 @@ public:
     unsigned rows() const { return m_rows; }
     const std::vector<float>& heights() const { return m_heights; }
     float maxHeight() const;
+    // Height at a position in metres from the corner, or 0 outside the terrain.
+    float heightAt(float x, float y) const;
 
 private:
     struct Vec2 { float x = 0, y = 0; };

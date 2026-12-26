@@ -1,5 +1,9 @@
 #pragma once
 #include "Common.h"
+#include "OverlayRenderer.h"
+#include "SceneMesh.h"
+#include "SceneMeshRenderer.h"
+#include "SurfaceFinder.h"
 #include "Terrain.h"
 #include "TerrainRenderer.h"
 #include "VulkanContext.h"
@@ -24,14 +28,29 @@ private:
         VkFence fence = VK_NULL_HANDLE;
     };
 
+    // Where a terrain would go if the user chose the point they are aiming at.
+    struct Placement {
+        XrPosef pose{};
+        float width = 0, depth = 0;
+    };
+
+    enum class Target { None, Terrain, Surface };
+    struct Aim {
+        Target target = Target::None;
+        XrVector3f origin{}, point{};
+        Placement placement;  // for Target::Surface
+    };
+
     struct Hand {
+        const char* name = "";
         XrPath path = XR_NULL_PATH;
-        XrSpace aim = XR_NULL_HANDLE;
+        XrSpace aimSpace = XR_NULL_HANDLE;
+        Aim aim;                 // the target is fixed while pinching, because pinching moves the hand
         bool pinching = false;
-        bool onTerrain = false;  // was pointing at the terrain when the pinch began
         bool ready = false;      // runtime judged the hand to be posed for pinching
         bool used = false;       // this pinch has already triggered
         XrTime pinchStart = 0;
+        XrDuration held = 0;
     };
 
     void createInstance();
@@ -43,8 +62,19 @@ private:
     void pollXrEvents();
     void onSessionState(XrSessionState state);
     void pollInput(XrTime displayTime);
+    void updateAims(XrTime displayTime);
     void updateHand(Hand& hand, XrTime displayTime);
-    bool pointsAtTerrain(const Hand& hand, XrTime displayTime) const;
+    Aim findTarget(const Hand& hand, XrTime displayTime) const;
+    void onAppCommand(int32_t command);
+    void startSensing();
+    void updateAnchor(XrTime displayTime);
+    void placeTerrain(const Placement& placement, XrTime displayTime);
+    void placeFloatingTerrain();
+    void chooseAnotherSurface();
+    void setTerrain(float width, float depth, const XrPosef& pose);
+    void updateSurfaces(XrTime displayTime);
+    Mat4 terrainToWorld() const;
+    void buildOverlay(XrVector3f eye);
     void logInteractionProfiles();
     void renderFrame();
     bool renderViews(XrTime displayTime, std::array<XrCompositionLayerProjectionView, 2>& layerViews);
@@ -54,10 +84,11 @@ private:
     XrInstance m_instance = XR_NULL_HANDLE;
     XrSystemId m_system = XR_NULL_SYSTEM_ID;
     XrSession m_session = XR_NULL_HANDLE;
-    XrSpace m_space = XR_NULL_HANDLE;
+    XrSpace m_space = XR_NULL_HANDLE, m_viewSpace = XR_NULL_HANDLE;
     XrActionSet m_actionSet = XR_NULL_HANDLE;
     XrAction m_pinch = XR_NULL_HANDLE, m_pinchReady = XR_NULL_HANDLE, m_aim = XR_NULL_HANDLE;
     std::array<Hand, 2> m_hands;
+    Hand* m_activeHand = nullptr;  // the only one that can point and choose
     XrEnvironmentBlendMode m_blendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
     bool m_running = false;
     bool m_finished = false;
@@ -73,9 +104,22 @@ private:
     std::array<Frame, kFramesInFlight> m_frames;
     uint32_t m_frameIndex = 0;
 
-    std::unique_ptr<Terrain> m_terrain;
-    std::unique_ptr<TerrainRenderer> m_renderer;
-    bool m_growing = true;
+    std::unique_ptr<SceneMesh> m_sceneMesh;  // null until the user allows it
+    std::vector<Surface> m_surfaces;
+    PFN_xrCreateAnchorSpaceANDROID m_createAnchor = nullptr;
+    bool m_meshingSupported = false;
+    bool m_prompting = false;  // a permission prompt is open
+    uint32_t m_permissionRequests = 0;
+    double m_lastMeshTime = 0, m_lastMeshLog = 0;
+
+    std::unique_ptr<Terrain> m_terrain;  // null while the user is choosing a surface
+    XrPosef m_terrainPose{};             // centre of the terrain's base, +y up
+    XrSpace m_terrainAnchor = XR_NULL_HANDLE;
+    bool m_growing = false;
+
+    std::unique_ptr<TerrainRenderer> m_terrainRenderer;
+    std::unique_ptr<OverlayRenderer> m_overlay;
+    std::unique_ptr<SceneMeshRenderer> m_sceneMeshRenderer;
     uint32_t m_framesSinceLog = 0;
     double m_lastLogTime = 0;
 };

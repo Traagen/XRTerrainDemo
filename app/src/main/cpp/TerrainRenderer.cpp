@@ -26,20 +26,10 @@ void barrier(VkCommandBuffer cmd, VkImage image, VkImageSubresourceRange range, 
     vkCmdPipelineBarrier(cmd, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, 1, &b);
 }
 
-VkShaderModule shaderModule(VkDevice device, const uint32_t* code, size_t bytes) {
-    VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-    info.codeSize = bytes;
-    info.pCode = code;
-    VkShaderModule module;
-    VK_CHECK(vkCreateShaderModule(device, &info, nullptr, &module));
-    return module;
-}
 }
 
 TerrainRenderer::TerrainRenderer(const VulkanContext& vk, AAssetManager* assets, VkRenderPass renderPass,
-                                 VkSampleCountFlagBits samples, const Terrain& terrain) : m_vk(vk) {
-    createGrid(terrain);
-    createHeightmap(terrain);
+                                 VkSampleCountFlagBits samples) : m_vk(vk) {
     loadDiffuse(assets);
     createDescriptors();
     createPipeline(renderPass, samples);
@@ -52,11 +42,34 @@ TerrainRenderer::~TerrainRenderer() {
     vkDestroyDescriptorSetLayout(m_vk.device, m_setLayout, nullptr);
     vkDestroySampler(m_vk.device, m_heightSampler, nullptr);
     vkDestroySampler(m_vk.device, m_diffuseSampler, nullptr);
-    m_vk.destroy(m_heightmap);
     m_vk.destroy(m_diffuse);
+    destroyTerrain();
+}
+
+void TerrainRenderer::destroyTerrain() {
+    m_vk.destroy(m_heightmap);
     for (auto& b : m_staging) m_vk.destroy(b);
     m_vk.destroy(m_vertices);
     m_vk.destroy(m_indices);
+}
+
+void TerrainRenderer::setTerrain(const Terrain& terrain) {
+    VK_CHECK(vkQueueWaitIdle(m_vk.queue));  // earlier frames may still be drawing the old one
+    destroyTerrain();
+    createGrid(terrain);
+    createHeightmap(terrain);
+    bindImage(0, m_heightSampler, m_heightmap.view);
+}
+
+void TerrainRenderer::bindImage(uint32_t binding, VkSampler sampler, VkImageView view) const {
+    const VkDescriptorImageInfo image{sampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.dstSet = m_set;
+    write.dstBinding = binding;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    write.pImageInfo = &image;
+    vkUpdateDescriptorSets(m_vk.device, 1, &write, 0, nullptr);
 }
 
 void TerrainRenderer::createGrid(const Terrain& t) {
@@ -191,19 +204,7 @@ void TerrainRenderer::createDescriptors() {
     alloc.pSetLayouts = &m_setLayout;
     VK_CHECK(vkAllocateDescriptorSets(m_vk.device, &alloc, &m_set));
 
-    const VkDescriptorImageInfo images[] = {
-        {m_heightSampler, m_heightmap.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-        {m_diffuseSampler, m_diffuse.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
-    VkWriteDescriptorSet writes[2];
-    for (uint32_t i = 0; i < 2; ++i) {
-        writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-        writes[i].dstSet = m_set;
-        writes[i].dstBinding = i;
-        writes[i].descriptorCount = 1;
-        writes[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        writes[i].pImageInfo = &images[i];
-    }
-    vkUpdateDescriptorSets(m_vk.device, 2, writes, 0, nullptr);
+    bindImage(1, m_diffuseSampler, m_diffuse.view);
 }
 
 void TerrainRenderer::createPipeline(VkRenderPass renderPass, VkSampleCountFlagBits samples) {
@@ -216,59 +217,15 @@ void TerrainRenderer::createPipeline(VkRenderPass renderPass, VkSampleCountFlagB
     layout.pPushConstantRanges = &push;
     VK_CHECK(vkCreatePipelineLayout(m_vk.device, &layout, nullptr, &m_pipelineLayout));
 
-    VkPipelineShaderStageCreateInfo stages[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}, {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
-    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-    stages[0].module = shaderModule(m_vk.device, kVertexShader, sizeof(kVertexShader));
-    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    stages[1].module = shaderModule(m_vk.device, kFragmentShader, sizeof(kFragmentShader));
-    stages[0].pName = stages[1].pName = "main";
-
-    const VkVertexInputBindingDescription binding{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
-    const VkVertexInputAttributeDescription attributes[] = {
-        {0, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, x)}, {1, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, u)}};
-    VkPipelineVertexInputStateCreateInfo input{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-    input.vertexBindingDescriptionCount = 1;
-    input.pVertexBindingDescriptions = &binding;
-    input.vertexAttributeDescriptionCount = 2;
-    input.pVertexAttributeDescriptions = attributes;
-    VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
-    assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-    VkPipelineViewportStateCreateInfo viewport{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
-    viewport.viewportCount = viewport.scissorCount = 1;
-    VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
-    raster.cullMode = VK_CULL_MODE_BACK_BIT;
-    raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
-    raster.lineWidth = 1;
-    VkPipelineMultisampleStateCreateInfo multisample{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-    multisample.rasterizationSamples = samples;
-    VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
-    depth.depthTestEnable = depth.depthWriteEnable = VK_TRUE;
-    depth.depthCompareOp = VK_COMPARE_OP_LESS;
-    VkPipelineColorBlendAttachmentState attachment{};
-    attachment.colorWriteMask = 0xF;
-    VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-    blend.attachmentCount = 1;
-    blend.pAttachments = &attachment;
-    const VkDynamicState dynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-    VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
-    dynamic.dynamicStateCount = 2;
-    dynamic.pDynamicStates = dynamicStates;
-
-    VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
-    info.stageCount = 2;
-    info.pStages = stages;
-    info.pVertexInputState = &input;
-    info.pInputAssemblyState = &assembly;
-    info.pViewportState = &viewport;
-    info.pRasterizationState = &raster;
-    info.pMultisampleState = &multisample;
-    info.pDepthStencilState = &depth;
-    info.pColorBlendState = &blend;
-    info.pDynamicState = &dynamic;
-    info.layout = m_pipelineLayout;
-    info.renderPass = renderPass;
-    VK_CHECK(vkCreateGraphicsPipelines(m_vk.device, VK_NULL_HANDLE, 1, &info, nullptr, &m_pipeline));
-    for (auto& stage : stages) vkDestroyShaderModule(m_vk.device, stage.module, nullptr);
+    PipelineDesc desc;
+    desc.renderPass = renderPass;
+    desc.layout = m_pipelineLayout;
+    desc.samples = samples;
+    desc.vertexShader = {kVertexShader, sizeof(kVertexShader)};
+    desc.fragmentShader = {kFragmentShader, sizeof(kFragmentShader)};
+    desc.vertexStride = sizeof(Vertex);
+    desc.attributes = {{0, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, x)}, {1, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, u)}};
+    m_pipeline = m_vk.createPipeline(desc);
 }
 
 void TerrainRenderer::draw(VkCommandBuffer cmd, const std::array<Mat4, 2>& modelViewProjection) const {

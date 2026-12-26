@@ -42,6 +42,12 @@ void Terrain::reset() {
 
 float Terrain::maxHeight() const { return *std::max_element(m_heights.begin(), m_heights.end()); }
 
+float Terrain::heightAt(float x, float y) const {
+    const long column = std::lround(x / m_width * (m_columns - 1)), row = std::lround(y / m_depth * (m_rows - 1));
+    if (column < 0 || row < 0 || column >= long(m_columns) || row >= long(m_rows)) return 0;
+    return m_heights[size_t(row) * m_columns + size_t(column)];
+}
+
 // Each fault starts on its parent's line and runs until it meets the border or an older fault.
 void Terrain::buildFaultTree(FaultTree& tree) {
     const float right = float(m_columns - 1), top = float(m_rows - 1);
