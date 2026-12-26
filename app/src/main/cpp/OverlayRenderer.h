@@ -28,6 +28,8 @@ public:
     // UTF-8 text in the pose's xy plane, on one line. Size is the font's, in metres, and the
     // origin is on the baseline: at its left end, or its middle or right end for an align of 0.5 or 1.
     void addText(const XrPosef& pose, XrVector2f origin, float size, float align, const std::string& text, Color color);
+    // A solid triangle in the pose's xy plane that points down, or up.
+    void addArrow(const XrPosef& pose, XrVector2f centre, float size, bool up, Color color);
     float textWidth(const std::string& text, float size) const;
     // The outline of a surface.
     void addOutline(const Surface& surface, float width, Color color);

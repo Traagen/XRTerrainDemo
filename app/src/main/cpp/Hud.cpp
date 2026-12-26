@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <span>
 #include <utility>
 
 namespace {
@@ -14,6 +15,7 @@ constexpr float kCorner = 0.007f;
 constexpr Color kBackground{0.012f, 0.035f, 0.075f, 0.92f};
 constexpr Color kButton{0.03f, 0.10f, 0.22f, 1}, kHover{0.05f, 0.24f, 0.52f, 1}, kPress{0.10f, 0.50f, 0.28f, 1};
 constexpr Color kTrack{0.018f, 0.055f, 0.12f, 1}, kFill{0.04f, 0.17f, 0.38f, 1}, kFillHover{0.06f, 0.27f, 0.58f, 1};
+constexpr Color kList{0.015f, 0.05f, 0.11f, 1};
 constexpr Color kLight{0.9f, 0.95f, 1, 1}, kDim{0.38f, 0.5f, 0.66f, 1};
 
 constexpr float kMaxSide = 5.0f, kSideStep = 0.05f;
@@ -42,6 +44,13 @@ constexpr Setting kNoiseSettings[] = {
     {"Hill size", &GeneratorSettings::features, 0.1f, 2, 0.1f, "%.0f%%", 100},
     {"Wide valleys", &GeneratorSettings::valleys, 0.4f, 4, 0.2f, "%.1f", 1},
     kBorder, kErosion, kSpeed,
+};
+
+using Method = GeneratorSettings::Method;
+struct Generator { Method method; const char* name; std::span<const Setting> settings; };
+constexpr Generator kGenerators[] = {
+    {Method::Faults, "Faults", kFaultSettings},
+    {Method::Noise, "Noise (FFT)", kNoiseSettings},
 };
 
 constexpr Setting kGlacierSettings[] = {
@@ -81,6 +90,8 @@ void Hud::layout(const Model& model) {
     m_texts.clear();
     m_buttons.clear();
     m_sliders.clear();
+    m_choices.clear();
+    m_chooser.reset();
     // From the top down, then shifted so that the centre is at 0.
     float y = -kMargin;
     const float left = -kWidth / 2 + kMargin, right = kWidth / 2 - kMargin, inner = kInner;
@@ -127,20 +138,21 @@ void Hud::layout(const Model& model) {
         });
         button(right - half / 2, centre, half, "Back", [this] { m_page = Page::Terrain; return Action::None; });
     } else if (m_page == Page::Generator) {
-        using Method = GeneratorSettings::Method;
-        const bool noise = model.settings->method == Method::Noise;
-        button(0, next(), inner, noise ? "Method: noise (FFT)" : "Method: faults", [settings = model.settings, noise] {
-            settings->method = noise ? Method::Faults : Method::Noise;
-            return Action::Changed;
-        });
-        if (noise) for (const Setting& s : kNoiseSettings) setting(s);
-        else for (const Setting& s : kFaultSettings) setting(s);
+        const float row = next();
+        m_chooser = row;
+        const Generator* current = kGenerators;
+        for (const Generator& g : kGenerators) {
+            const bool chosen = g.method == model.settings->method;
+            if (chosen) current = &g;
+            if (m_choosing) m_choices.push_back({row - kRow * float(m_choices.size() + 1), g.name, chosen, [settings = model.settings, method = g.method] { settings->method = method; }});
+        }
+        m_chosen = current->name;
+        for (const Setting& s : current->settings) setting(s);
         const float centre = next();
-        button(left + half / 2, centre, half, "Defaults", [settings = model.settings] {
+        button(left + half / 2, centre, half, "Defaults", [settings = model.settings, current] {
             // What isn't on this page stays.
             const GeneratorSettings usual;
-            for (const Setting& s : kFaultSettings) settings->*s.value = usual.*s.value;
-            for (const Setting& s : kNoiseSettings) settings->*s.value = usual.*s.value;
+            for (const Setting& s : current->settings) settings->*s.value = usual.*s.value;
             return Action::Changed;
         });
         button(right - half / 2, centre, half, "Back", [this] { m_page = Page::Terrain; return Action::None; });
@@ -166,6 +178,8 @@ void Hud::layout(const Model& model) {
     }
     m_height = -y - kGap + kMargin;
     for (Slider& s : m_sliders) s.y += m_height / 2;
+    for (Choice& c : m_choices) c.y += m_height / 2;
+    if (m_chooser) *m_chooser += m_height / 2;
     for (Text& t : m_texts) t.origin.y += m_height / 2;
     for (Button& b : m_buttons) b.centre.y += m_height / 2;
 }
@@ -235,12 +249,31 @@ int Hud::sliderAt(std::optional<XrVector2f> point) const {
     return -1;
 }
 
+const Hud::Choice* Hud::choiceAt(std::optional<XrVector2f> point) const {
+    if (point && std::abs(point->x) <= kInner / 2)
+        for (const Choice& c : m_choices)
+            if (std::abs(point->y - c.y) <= kRow / 2) return &c;
+    return nullptr;
+}
+
 Hud::Action Hud::update(std::optional<XrVector2f> pointer, bool pressed) {
     m_pointer = pointer;
     const bool started = !std::exchange(m_pressed, pressed) && pressed;
     if (!pressed) {
         m_slider = -1;
         return std::exchange(m_slid, false) ? Action::Changed : Action::None;
+    }
+    if (started && m_choosing) {
+        // Only the list can be used while it is open. Pressing anything else closes it.
+        m_choosing = false;
+        const Choice* choice = choiceAt(pointer);
+        if (!choice || choice->chosen) return Action::None;
+        choice->choose();
+        return Action::Changed;
+    }
+    if (started && overChooser(pointer)) {
+        m_choosing = true;
+        return Action::None;
     }
     if (started) m_slider = sliderAt(pointer);
     if (m_slider >= 0 && m_slider < int(m_sliders.size()) && pointer) {
@@ -258,13 +291,13 @@ void Hud::draw(OverlayRenderer& overlay) const {
     if (!m_placed) return;
     auto scaled = [&](XrVector2f p) { return XrVector2f{p.x * m_scale, p.y * m_scale}; };
     overlay.addPanel(m_pose, {0, 0}, kWidth * m_scale, m_height * m_scale, 0.012f * m_scale, kBackground);
-    const Button* under = buttonAt(m_pointer);
+    const Button* under = m_choosing ? nullptr : buttonAt(m_pointer);
     for (const Button& b : m_buttons) {
         const Color color = &b != under ? kButton : m_pressed ? kPress : kHover;
         overlay.addPanel(m_pose, scaled(b.centre), b.width * m_scale, b.height * m_scale, 0.007f * m_scale, color);
         overlay.addText(m_pose, scaled({b.centre.x, b.centre.y - kText * 0.36f}), kText * m_scale, 0.5f, b.label, kLight);
     }
-    const int active = m_pressed ? m_slider : sliderAt(m_pointer);
+    const int active = m_choosing ? -1 : m_pressed ? m_slider : sliderAt(m_pointer);
     for (int i = 0; i < int(m_sliders.size()); ++i) {
         const Slider& s = m_sliders[i];
         const float corner = kCorner * m_scale, height = kRow * m_scale;
@@ -276,4 +309,20 @@ void Hud::draw(OverlayRenderer& overlay) const {
         overlay.addText(m_pose, scaled({kInner / 2 - 0.012f, baseline}), kText * m_scale, 1, s.value, kLight);
     }
     for (const Text& t : m_texts) overlay.addText(m_pose, scaled(t.origin), t.size * m_scale, t.align, t.text, t.color);
+    if (!m_chooser) return;
+    const float textLeft = 0.012f - kInner / 2, down = kText * 0.36f;
+    overlay.addPanel(m_pose, scaled({0, *m_chooser}), kInner * m_scale, kRow * m_scale, kCorner * m_scale, m_choosing || overChooser(m_pointer) ? kHover : kButton);
+    overlay.addText(m_pose, scaled({textLeft, *m_chooser - down}), kText * m_scale, 0, m_chosen, kLight);
+    overlay.addArrow(m_pose, scaled({kInner / 2 - 0.02f, *m_chooser}), 0.013f * m_scale, m_choosing, kLight);
+    if (m_choices.empty()) return;
+    // The list goes last, on top of the rest of the page.
+    const float edge = 0.0015f, tall = kRow * float(m_choices.size());
+    const XrVector2f middle{0, (m_choices.front().y + m_choices.back().y) / 2};
+    overlay.addPanel(m_pose, scaled(middle), (kInner + 2 * edge) * m_scale, (tall + 2 * edge) * m_scale, (kCorner + edge) * m_scale, kDim);
+    overlay.addPanel(m_pose, scaled(middle), kInner * m_scale, tall * m_scale, kCorner * m_scale, kList);
+    const Choice* over = choiceAt(m_pointer);
+    for (const Choice& c : m_choices) {
+        if (&c == over || c.chosen) overlay.addPanel(m_pose, scaled({0, c.y}), kInner * m_scale, kRow * m_scale, kCorner * m_scale, &c == over ? kHover : kFill);
+        overlay.addText(m_pose, scaled({textLeft, c.y - down}), kText * m_scale, 0, c.label, kLight);
+    }
 }

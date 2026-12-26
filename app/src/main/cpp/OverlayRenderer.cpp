@@ -190,6 +190,11 @@ void OverlayRenderer::addPanel(const XrPosef& pose, XrVector2f centre, float wid
     addTriangle(middle, previous, first, color);
 }
 
+void OverlayRenderer::addArrow(const XrPosef& pose, XrVector2f centre, float size, bool up, Color color) {
+    const float x = size / 2, y = up ? size / 4 : -size / 4;
+    addTriangle(transform(pose, {centre.x - x, centre.y - y, 0}), transform(pose, {centre.x + x, centre.y - y, 0}), transform(pose, {centre.x, centre.y + y, 0}), color);
+}
+
 void OverlayRenderer::addTriangle(XrVector3f a, XrVector3f b, XrVector3f c, Color color) {
     if (m_shapes.size() + 3 > kMaxVertices) return;
     m_shapes.insert(m_shapes.end(), {{a, color}, {b, color}, {c, color}});

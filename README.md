@@ -135,6 +135,8 @@ To compare the two ways of hiding the terrain behind real objects, `& $adb shell
 
 ## Generator settings
 
+Choose a generator from the list at the top of the **Generator** page. Each has its own settings, and **Defaults** only resets those of the current one.
+
 | Setting | Generator | What it does |
 |---|---|---|
 | Steps | Faults | How many rounds of faults are added up |

@@ -1,6 +1,7 @@
 #pragma once
 #include "OverlayRenderer.h"
 #include "Terrain.h"
+#include <cmath>
 #include <functional>
 #include <optional>
 #include <string>
@@ -44,7 +45,7 @@ public:
     float height() const { return m_height; }
     enum class Page { Terrain, Generator, Glaciers };
     Page page() const { return m_page; }
-    void show(Page page) { m_page = page; }
+    void show(Page page) { m_page = page; m_choosing = false; }
 
     // One step up or down, for keyboard shortcuts.
     static void stepHeight(GeneratorSettings& settings, int direction);
@@ -59,6 +60,8 @@ private:
         std::string label;
         std::function<Action()> press;
     };
+    // One of several things to choose from. The list opens below its row, and covers what is there.
+    struct Choice { float y; std::string label; bool chosen; std::function<void()> choose; };
     // A bar as wide as the page, filled up to its value.
     struct Slider {
         float y, fraction;
@@ -67,10 +70,16 @@ private:
     };
     const Button* buttonAt(std::optional<XrVector2f> point) const;
     int sliderAt(std::optional<XrVector2f> point) const;  // or -1
+    bool overChooser(std::optional<XrVector2f> point) const { return point && m_chooser && std::abs(point->y - *m_chooser) <= 0.026f; }
+    const Choice* choiceAt(std::optional<XrVector2f> point) const;
 
     std::vector<Text> m_texts;
     std::vector<Button> m_buttons;
     std::vector<Slider> m_sliders;
+    std::vector<Choice> m_choices;  // of the open list
+    std::optional<float> m_chooser;  // where the row is that opens it
+    std::string m_chosen;
+    bool m_choosing = false;
     float m_height = 0;
     Page m_page = Page::Terrain;
 
