@@ -33,8 +33,9 @@ public:
     float longestStep() const;
     // The ice takes along its share of what it carries, in every cell.
     void move(float years, std::vector<float>* carried = nullptr);
-    // Wears down the bed. The factor speeds up erosion only, which is far slower than the ice.
-    void erode(const Settings& settings, float years, float factor);
+    // Wears down the bed. The factor speeds up erosion only, which is far slower than the ice. It can be different in
+    // every cell.
+    void erode(const Settings& settings, float years, const std::vector<float>& factor);
 
     int columns() const { return m_columns; }
     int rows() const { return m_rows; }

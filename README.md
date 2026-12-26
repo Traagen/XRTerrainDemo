@@ -216,7 +216,7 @@ Glaciers are off at first. Turn them on from the **Glaciers** page of the panel.
 | Moraines | How much of the carved rock stays on the terrain. The ice carries it along and leaves it where it melts, and meltwater takes the rest |
 | Outwash gravel | How much gravel the meltwater spreads over the valleys below the ice. The finer rock leaves with the rivers. At 0 there are no rivers, and moraines stay whole |
 
-The model treats the terrain as a mountain range 15 km across. Real ice ages take many thousands of years, so erosion runs faster than in reality compared with the ice. iSOSIA only covers how the ice flows; the snow, rockfall, moraines and rivers are simpler additions.
+The model treats the terrain as a mountain range 15 km across. Real ice ages take many thousands of years, so erosion runs faster than in reality compared with the ice. Hollows stop getting deeper about 200 m (2 to 3 cm on a usual table) below their outlet, because water can't wash the rock out of deeper ones. iSOSIA only covers how the ice flows; the snow, rockfall, moraines and rivers are simpler additions.
 
 ## Project layout
 

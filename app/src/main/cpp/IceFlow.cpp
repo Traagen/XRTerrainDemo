@@ -260,7 +260,7 @@ void IceFlow::move(float years, std::vector<float>* carried) {
         for (size_t i = 0; i < m_ice.size(); ++i) (*carried)[i] = std::max((*carried)[i] + m_carriedChange[i], 0.0f);
 }
 
-void IceFlow::erode(const Settings& s, float years, float factor) {
+void IceFlow::erode(const Settings& s, float years, const std::vector<float>& factor) {
     const int w = m_columns;
     std::fill(m_eroded.begin(), m_eroded.end(), 0.0f);
     for (int r = 0; r < m_rows; ++r)
@@ -273,7 +273,7 @@ void IceFlow::erode(const Settings& s, float years, float factor) {
             const float load = std::clamp(0.01f * (m_pressure[i] - 0.25f * kWaterPressure * m_ice[i]), 0.0f, 3.0f);
             const float plucked = std::min(s.quarrying * load * speed * along * steepness, s.mostErosion);
             const float ground = std::min(s.abrasion * m_drag[i] * speed * speed * steepness, s.mostErosion);
-            m_eroded[i] = std::min((plucked + ground) * years * factor, std::max(m_bed[i], 0.0f));
+            m_eroded[i] = std::min((plucked + ground) * years * factor[i], std::max(m_bed[i], 0.0f));
             m_bed[i] -= m_eroded[i];
         }
 }

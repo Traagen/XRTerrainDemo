@@ -19,6 +19,8 @@ constexpr float kWarmingTime = 75;
 constexpr float kBalance = 0.015f;    // metres of ice a year, for each metre above or below the snow line
 constexpr float kMostSnow = 2.5f, kMostMelt = 12;
 constexpr float kErosionSpeed = 13;   // stands in for the many thousands of years that real glaciers take
+constexpr float kDeepest = 200;       // metres that the ice digs a hollow below its outlet
+constexpr float kLookEvery = 1;       // years
 constexpr int kIterations = 2, kStressIterations = 1;
 constexpr float kSnowHolds = 0.7f, kLooseSnow = 30;  // steepest slope, and metres of ice that can still avalanche
 constexpr float kRockHolds = 1.2f;
@@ -70,7 +72,7 @@ GlacialErosion::GlacialErosion(const std::vector<float>& heights, unsigned colum
           const int w = cells(width, cellSize(columns, width, depth)), h = cells(depth, cellSize(columns, width, depth));
           return IceFlow(w, h, m_cell, coarsen(heights, columns, rows, w, h, 1 / m_scale));
       }()),
-      m_before(m_flow.bed()), m_balance(m_before.size()), m_moved(m_before.size()), m_debris(m_before.size()), m_till(m_before.size()),
+      m_before(m_flow.bed()), m_balance(m_before.size()), m_moved(m_before.size()), m_wear(m_before.size()), m_debris(m_before.size()), m_till(m_before.size()),
       m_kept(std::min(kKept * settings.moraines, 1.0f)), m_gravelly(std::min(kGravel * settings.outwash, 1.0f)),
       m_gravel(m_before.size()), m_water(m_before.size()), m_level(m_before.size()), m_plains(m_before.size()), m_next(m_before.size()),
       m_acrossX(blends(columns, m_flow.columns())), m_acrossY(blends(rows, m_flow.rows())),
@@ -173,7 +175,8 @@ bool GlacialErosion::step() {
     m_flow.updateFlow(m_flowSettings, kIterations, kStressIterations);
     const float years = std::min(m_flow.longestStep(), 1.0f);
     m_flow.move(years, &m_debris);
-    m_flow.erode(m_flowSettings, years, kErosionSpeed);
+    if (m_years - m_lastLook >= kLookEvery) findHollows();
+    m_flow.erode(m_flowSettings, years, m_wear);
     for (size_t i = 0; i < m_debris.size(); ++i) {
         // Loose rock goes first, and none of it is lost this time.
         const float eroded = m_flow.eroded()[i], loose = std::min(eroded, m_till[i]);
@@ -207,6 +210,33 @@ bool GlacialErosion::step() {
     }
     if (m_settings.outwash > 0 && (m_over || m_years - m_lastRun >= kRunEvery)) runMeltwater();
     return !m_over;
+}
+
+// Water can't wash the rock out of a deep hollow, so it covers the bed there and protects it. The deeper a hollow is
+// below the lowest way out, the slower the ice digs on.
+void GlacialErosion::findHollows() {
+    m_lastLook = m_years;
+    const auto& bed = m_flow.bed();
+    const int w = m_flow.columns(), h = m_flow.rows();
+    // Works inwards from the border, always from the lowest cell so far, to find the level that water would stand at.
+    using Entry = std::pair<float, int>;
+    std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> open;
+    std::fill(m_wear.begin(), m_wear.end(), -1.0f);
+    auto reach = [&](int i, float level) {
+        m_wear[i] = kErosionSpeed * std::clamp(1 - (level - bed[i]) / kDeepest, 0.0f, 1.0f);
+        open.push({level, i});
+    };
+    for (int r = 0; r < h; ++r)
+        for (int c = 0; c < w; ++c)
+            if (r == 0 || c == 0 || r == h - 1 || c == w - 1) reach(r * w + c, bed[r * w + c]);
+    while (!open.empty()) {
+        const auto [level, i] = open.top();
+        open.pop();
+        const int c = i % w, r = i / w;
+        for (int y = std::max(r - 1, 0); y <= std::min(r + 1, h - 1); ++y)
+            for (int x = std::max(c - 1, 0); x <= std::min(c + 1, w - 1); ++x)
+                if (const int to = y * w + x; m_wear[to] < 0) reach(to, std::max(bed[to], level));
+    }
 }
 
 // Leaves rock behind where the ice gets thin, which is along its sides and at its end, and some where it melts.

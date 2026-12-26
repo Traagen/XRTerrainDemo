@@ -46,6 +46,7 @@ private:
     // Moves part of a layer from every cell to its lowest neighbour, where the surface is steeper than it holds. All
     // cells move at the same time. The amount depends on the cell and on how much too high it is.
     template <class Surface, class Amount> void slide(std::vector<float>& layer, float holds, Surface surface, Amount amount);
+    void findHollows();
     void weather(float years);
     void deposit(float years);
     void runMeltwater();
@@ -61,6 +62,8 @@ private:
     float m_years = 0;
     bool m_over = false;
     std::vector<float> m_before, m_balance, m_moved;  // coarse, like the next line
+    std::vector<float> m_wear;  // how fast every cell erodes, compared with the ice
+    float m_lastLook = -1000;   // when that was worked out, in years
     std::vector<float> m_debris, m_till;  // metres of loose rock: carried by the ice, and on the ground as part of the bed
     float m_kept, m_gravelly;  // part of the rock that stays in the ice, and part of the rest that is coarse enough to settle again
     // For the meltwater: gravel and water since it last ran, the lowest levels that let it flow on, and where to.
