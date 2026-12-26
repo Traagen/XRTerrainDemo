@@ -1,5 +1,6 @@
 #include "TerrainRenderer.h"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <vector>
 
@@ -17,6 +18,7 @@ struct Vertex { float x, y, u, v; };
 struct Shading {
     float eyes[2][4];
     float toSun[3], heightScale;
+    float wind[2], sandy;
 };
 
 // The point that a view projection matrix looks from: the only one with x, y and w all 0.
@@ -149,6 +151,10 @@ void TerrainRenderer::createMaps(const Terrain& t) {
 }
 
 void TerrainRenderer::upload(VkCommandBuffer cmd, uint32_t frame, const Terrain& t) {
+    const float direction = t.windDirection() * 3.14159265f / 180;
+    m_wind[0] = std::cos(direction);
+    m_wind[1] = std::sin(direction);
+    m_sandy = t.sandy() ? 1.0f : 0.0f;
     m_lighting.bake(t, m_lightTexels);
     t.describeGround(m_groundTexels);
     t.describeIce(m_iceTexels);
@@ -301,6 +307,8 @@ void TerrainRenderer::draw(VkCommandBuffer cmd, uint32_t frame, const std::array
     for (int i = 0; i < 2; ++i) findEye(modelViewProjection[i], shading.eyes[i]);
     std::copy_n(TerrainLighting::kToSun, 3, shading.toSun);
     shading.heightScale = m_heightScale;
+    std::copy_n(m_wind, 2, shading.wind);
+    shading.sandy = m_sandy;
     const VkDescriptorSet sets[] = {m_sets[frame], depth};
     const VkDeviceSize offset = 0;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline);

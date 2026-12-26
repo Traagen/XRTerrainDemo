@@ -2,6 +2,7 @@
 #include "Erosion.h"
 #include "GlacialErosion.h"
 #include "RiverErosion.h"
+#include "SandDunes.h"
 #include <functional>
 #include <memory>
 #include <random>
@@ -10,7 +11,7 @@
 // What shapes a terrain. The defaults are the original demo's values. Height and spacing also
 // depend on the size of the terrain; see Terrain.
 struct GeneratorSettings {
-    enum class Method { Faults, Noise, Ridges, Rivers };
+    enum class Method { Faults, Noise, Ridges, Rivers, Dunes };
     Method method = Method::Faults;
     float height = 1;        // times the usual height for the size
     float border = 0.24f;    // width of the strip where the terrain comes down to its border, as a part of the shorter side
@@ -42,6 +43,12 @@ struct GeneratorSettings {
     float steepest = 44;     // degrees
     float riverAge = 1;      // times the usual
 
+    // For sand dunes, which get neither glaciers nor rain; see SandDunes
+    float sand = 1;          // times the usual
+    float windDirection = 0, windSwing = 0;  // degrees
+    float duneAge = 1;       // times the usual
+    bool keepBlowing = true; // the dunes move on when they are done
+
     // For an ice age before the rain; see GlacialErosion
     bool glaciers = false;
     bool keepIce = false;    // stop when the ice is at its largest
@@ -61,9 +68,12 @@ public:
 
     Terrain(float widthMetres, float depthMetres, const GeneratorSettings& settings, unsigned seed = std::random_device{}());
 
-    // Runs the next steps. Returns false once the terrain is finished.
+    // Runs the next steps. Returns false once the terrain is finished, which dunes may never be.
     bool update();
-    // Whether the last update changed the heights. It may have to wait for the rivers or the glaciers.
+    // Whether it is made of sand, and where the wind blows to.
+    bool sandy() const { return m_settings.method == GeneratorSettings::Method::Dunes; }
+    float windDirection() const { return m_settings.windDirection; }
+    // Whether the last update changed the heights. It may have to wait for work in the background.
     bool changed() const { return m_changed; }
     // Flattens the terrain so that it grows again, with a different shape.
     void reset();
@@ -102,8 +112,8 @@ private:
     }
     unsigned stepCount() const;
     unsigned rainCount() const;
-    bool freezing() const { return m_settings.glaciers && !(m_glaciers && m_glaciers->finished()); }
-    bool growing() const { return m_iteration < stepCount() || freezing() || m_rain < rainCount(); }
+    bool freezing() const { return m_settings.glaciers && !sandy() && !(m_glaciers && m_glaciers->finished()); }
+    bool growing() const { return m_iteration < stepCount() || freezing() || m_rain < rainCount() || (sandy() && m_settings.keepBlowing); }
     void freeze();
     void erode();
     void undoRain();
@@ -130,6 +140,7 @@ private:
     std::function<void(float, std::vector<float>&)> m_noise;
     float m_noiseLow = 0, m_noiseHigh = 1;
     std::unique_ptr<RiverErosion> m_rivers;  // also when first needed
+    std::unique_ptr<SandDunes> m_dunes;
     // Their results are proportional to the height too. The heights from before each are kept, to start again from.
     std::unique_ptr<GlacialErosion> m_glaciers;
     std::vector<float> m_unfrozen;

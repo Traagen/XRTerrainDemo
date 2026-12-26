@@ -24,6 +24,7 @@ MATERIALS = [
     ("rock_face_03", dict(average=0.17, saturation=0.35)),        # cliffs
     ("gray_rocks", dict(average=0.17, saturation=0.7)),           # scree
     ("snow_02", dict(average=0.72, saturation=0.3)),              # snow
+    ("dense_sand", dict(average=0.36, saturation=1.0)),           # dunes
 ]
 VK_BC7_UNORM, VK_BC7_SRGB, VK_ASTC_6X6_UNORM, VK_ASTC_6X6_SRGB = 145, 146, 165, 166
 

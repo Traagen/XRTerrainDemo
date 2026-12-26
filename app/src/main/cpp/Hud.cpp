@@ -64,6 +64,15 @@ constexpr Setting kRiverSettings[] = {
     kBorder, kErosion, kSpeed,
 };
 
+constexpr Setting kDuneSettings[] = {
+    {"Sand", &GeneratorSettings::sand, 0.2f, 3, 0.1f, "%.0f%%", 100},
+    {"Wind direction", &GeneratorSettings::windDirection, -180, 180, 5, "%.0f\u00b0", 1},
+    {"Wind swings by", &GeneratorSettings::windSwing, 0, 90, 5, "\u00b1%.0f\u00b0", 1},
+    {"Age", &GeneratorSettings::duneAge, 0.1f, 3, 0.1f, "%.0f%%", 100},
+    kBorder,
+    {"Wind speed", &GeneratorSettings::speed, 1, 20, 1, "\u00d7%.0f", 1},
+};
+
 using Method = GeneratorSettings::Method;
 struct Generator { Method method; const char* name; std::span<const Setting> settings; };
 constexpr Generator kGenerators[] = {
@@ -71,6 +80,7 @@ constexpr Generator kGenerators[] = {
     {Method::Noise, "Noise (FFT)", kNoiseSettings},
     {Method::Ridges, "Ridged noise", kRidgeSettings},
     {Method::Rivers, "Uplift and rivers", kRiverSettings},
+    {Method::Dunes, "Sand dunes", kDuneSettings},
 };
 
 constexpr Setting kGlacierSettings[] = {
@@ -112,6 +122,8 @@ void Hud::layout(const Model& model) {
     m_sliders.clear();
     m_choices.clear();
     m_chooser.reset();
+    const bool sandy = model.settings->method == Method::Dunes;
+    if (sandy && m_page == Page::Glaciers) m_page = Page::Terrain;  // not in a desert
     // From the top down, then shifted so that the centre is at 0.
     float y = -kMargin;
     const float left = -kWidth / 2 + kMargin, right = kWidth / 2 - kMargin, inner = kInner;
@@ -142,10 +154,10 @@ void Hud::layout(const Model& model) {
     y -= 0.012f;
 
     const float half = (inner - kGap) / 2;
+    auto toggle = [&](const char* off, const char* on, bool* value) {
+        button(0, next(), inner, *value ? on : off, [value] { *value = !*value; return Action::Changed; });
+    };
     if (m_page == Page::Glaciers) {
-        auto toggle = [&](const char* off, const char* on, bool* value) {
-            button(0, next(), inner, *value ? on : off, [value] { *value = !*value; return Action::Changed; });
-        };
         toggle("Glaciers: off", "Glaciers: on", &model.settings->glaciers);
         toggle("At the end: ice melts", "At the end: ice stays", &model.settings->keepIce);
         for (const Setting& s : kGlacierSettings) setting(s);
@@ -168,11 +180,13 @@ void Hud::layout(const Model& model) {
         }
         m_chosen = current->name;
         for (const Setting& s : current->settings) setting(s);
+        if (sandy) toggle("When grown: wind stops", "When grown: wind keeps blowing", &model.settings->keepBlowing);
         const float centre = next();
         button(left + half / 2, centre, half, "Defaults", [settings = model.settings, current] {
             // What isn't on this page stays.
             const GeneratorSettings usual;
             for (const Setting& s : current->settings) settings->*s.value = usual.*s.value;
+            if (current->method == Method::Dunes) settings->keepBlowing = usual.keepBlowing;
             return Action::Changed;
         });
         button(right - half / 2, centre, half, "Back", [this] { m_page = Page::Terrain; return Action::None; });
@@ -193,8 +207,9 @@ void Hud::layout(const Model& model) {
             });
         if (model.canChooseSurface) button(0, next(), inner, "Choose another surface", [] { return Action::ChooseSurface; });
         const float centre = next();
-        button(left + half / 2, centre, half, "Generator", [this] { m_page = Page::Generator; return Action::None; });
-        button(right - half / 2, centre, half, "Glaciers", [this] { m_page = Page::Glaciers; return Action::None; });
+        if (sandy) button(0, centre, inner, "Generator", [this] { m_page = Page::Generator; return Action::None; });
+        else button(left + half / 2, centre, half, "Generator", [this] { m_page = Page::Generator; return Action::None; });
+        if (!sandy) button(right - half / 2, centre, half, "Glaciers", [this] { m_page = Page::Glaciers; return Action::None; });
     }
     m_height = -y - kGap + kMargin;
     for (Slider& s : m_sliders) s.y += m_height / 2;

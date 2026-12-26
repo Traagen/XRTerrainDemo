@@ -17,6 +17,7 @@ constexpr float kMaxSpacing = 0.01f, kSamplesAcross = 150, kSmallGrid = 40'000;
 constexpr float kUsualPeak = 0.3f;     // metres, for a side of kUsualSide
 constexpr unsigned kNoiseSteps = 240;  // only for the animation, because the noise has no steps of its own
 constexpr float kRainPerSample = 0.7f;  // drops, for the usual erosion
+constexpr float kDuneHeight = 1.15f;     // compared to real dunes of the same width
 constexpr float kRainAfterRivers = 0.3f;  // part of the usual
 constexpr float kBroadReach = 0.08f;    // parts of the shorter side that the ground is averaged over to tell high from low
 constexpr float kFrameBudget = 0.004f;  // seconds for extra steps
@@ -50,6 +51,16 @@ Terrain::Terrain(float widthMetres, float depthMetres, const GeneratorSettings& 
 bool Terrain::update() {
     m_changed = growing();
     if (!m_changed) return false;
+    if (sandy()) {
+        if (!m_dunes) m_dunes = std::make_unique<SandDunes>(m_columns, m_rows, SandDunes::Settings{m_settings.sand, m_settings.windDirection, m_settings.windSwing}, m_seed);
+        const unsigned started = m_dunes->startedGusts(), wanted = stepCount(), speed = unsigned(m_settings.speed);
+        // They only grow quickly at first.
+        const unsigned gusts = started < wanted ? std::min(speed * SandDunes::kGustsAtOnce, wanted - started) : m_settings.keepBlowing ? speed : 0;
+        m_changed = m_dunes->update(m_grown, kDuneHeight * m_width / (m_columns - 1) * m_settings.height, gusts);
+        m_iteration = m_dunes->gusts();
+        if (m_changed) shapeBorder();
+        return true;
+    }
     if (m_iteration >= stepCount()) {
         if (freezing()) freeze();
         else erode();
@@ -86,11 +97,13 @@ unsigned Terrain::stepCount() const {
     case GeneratorSettings::Method::Noise:
     case GeneratorSettings::Method::Ridges: return kNoiseSteps;
     case GeneratorSettings::Method::Rivers: return unsigned(std::lround(m_settings.riverAge * RiverErosion::kUsualSteps));
+    case GeneratorSettings::Method::Dunes: return unsigned(std::lround(m_settings.duneAge * SandDunes::kUsualGusts));
     default: return unsigned(m_settings.steps);
     }
 }
 
 unsigned Terrain::rainCount() const {
+    if (sandy()) return 0;
     // The rivers have done most of the work already, and more rain would only fill their valleys.
     const float part = m_settings.method == GeneratorSettings::Method::Rivers ? kRainAfterRivers : 1;
     return unsigned(std::lround(m_settings.erosion * part * kRainPerSample * m_heights.size() / Erosion::kBatch));
@@ -158,6 +171,7 @@ void Terrain::restart() {
     m_glaciers.reset();
     m_noise = nullptr;
     m_rivers.reset();
+    m_dunes.reset();
 }
 
 void Terrain::evaluateNoise() {
@@ -248,6 +262,8 @@ bool Terrain::needsRestart(const GeneratorSettings& settings) const {
     // Fewer or more steps only matter from here on, unless there are already too many.
     if (m_iteration <= unsigned(settings.steps)) before.steps = settings.steps;
     if (!m_rivers || m_rivers->startedSteps() <= unsigned(std::lround(settings.riverAge * RiverErosion::kUsualSteps))) before.riverAge = settings.riverAge;
+    if (!m_dunes || m_dunes->startedGusts() <= unsigned(std::lround(settings.duneAge * SandDunes::kUsualGusts))) before.duneAge = settings.duneAge;
+    before.keepBlowing = settings.keepBlowing;
     return !(before == settings);
 }
 
@@ -304,6 +320,8 @@ bool Terrain::apply(const GeneratorSettings& settings) {
 void Terrain::describeGround(std::vector<uint32_t>& texels) const {
     if (m_erosion) m_erosion->describe(texels);
     else texels.assign(m_heights.size(), 0);
+    if (m_dunes)
+        for (size_t i = 0; i < texels.size(); ++i) texels[i] = uint32_t(m_dunes->bare()[i] * 255);
     if (m_rivers)
         for (size_t i = 0; i < texels.size(); ++i) {
             const uint32_t water = uint32_t(m_rivers->water()[i] * 200);

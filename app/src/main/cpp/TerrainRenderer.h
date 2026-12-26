@@ -41,7 +41,7 @@ private:
     Buffer m_vertices, m_indices;
     std::array<Buffer, kFramesInFlight> m_staging, m_shading;
     Image m_heightmap, m_light, m_ground, m_ice, m_materialColor, m_materialSurface;
-    float m_heightScale = 1;
+    float m_heightScale = 1, m_wind[2]{}, m_sandy = 0;
     TerrainLighting m_lighting;
     std::vector<uint32_t> m_lightTexels, m_groundTexels, m_iceTexels;
     VkSampler m_mapSampler = VK_NULL_HANDLE, m_materialSampler = VK_NULL_HANDLE;

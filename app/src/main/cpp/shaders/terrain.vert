@@ -12,6 +12,8 @@ layout(set = 0, binding = 2) uniform Shading {
     vec4 eyes[2];
     vec3 toSun;
     float heightScale;
+    vec2 wind;
+    float sandy;
 };
 
 layout(location = 0) in vec2 inPosition;
