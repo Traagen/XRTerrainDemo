@@ -24,13 +24,28 @@ private:
         VkFence fence = VK_NULL_HANDLE;
     };
 
+    struct Hand {
+        XrPath path = XR_NULL_PATH;
+        XrSpace aim = XR_NULL_HANDLE;
+        bool pinching = false;
+        bool onTerrain = false;  // was pointing at the terrain when the pinch began
+        bool ready = false;      // runtime judged the hand to be posed for pinching
+        bool used = false;       // this pinch has already triggered
+        XrTime pinchStart = 0;
+    };
+
     void createInstance();
     void createSession();
+    void createActions();
     void createSwapchain();
     void createRenderPass();
     void createFramebuffers();
     void pollXrEvents();
     void onSessionState(XrSessionState state);
+    void pollInput(XrTime displayTime);
+    void updateHand(Hand& hand, XrTime displayTime);
+    bool pointsAtTerrain(const Hand& hand, XrTime displayTime) const;
+    void logInteractionProfiles();
     void renderFrame();
     bool renderViews(XrTime displayTime, std::array<XrCompositionLayerProjectionView, 2>& layerViews);
     void logFrameRate();
@@ -40,6 +55,9 @@ private:
     XrSystemId m_system = XR_NULL_SYSTEM_ID;
     XrSession m_session = XR_NULL_HANDLE;
     XrSpace m_space = XR_NULL_HANDLE;
+    XrActionSet m_actionSet = XR_NULL_HANDLE;
+    XrAction m_pinch = XR_NULL_HANDLE, m_pinchReady = XR_NULL_HANDLE, m_aim = XR_NULL_HANDLE;
+    std::array<Hand, 2> m_hands;
     XrEnvironmentBlendMode m_blendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
     bool m_running = false;
     bool m_finished = false;

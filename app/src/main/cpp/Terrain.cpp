@@ -24,7 +24,8 @@ Terrain::Terrain(float widthMetres, float depthMetres)
     : m_width(widthMetres), m_depth(depthMetres),
       m_columns(unsigned(std::lround(widthMetres * kSamplesPerMetre)) + 1),
       m_rows(unsigned(std::lround(depthMetres * kSamplesPerMetre)) + 1),
-      m_heights(size_t(m_columns) * m_rows, 0.0f) {}
+      m_heights(size_t(m_columns) * m_rows, 0.0f),
+      m_random(std::random_device{}()) {}
 
 bool Terrain::update() {
     if (m_iteration >= kIterations) return false;

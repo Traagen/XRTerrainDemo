@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstring>
 #include <ctime>
+#include <string>
+#include <utility>
 
 namespace {
 constexpr auto kViewType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -13,6 +15,12 @@ constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
 // position the wearer's head was in at launch.
 constexpr float kTerrainWidth = 1.0f, kTerrainDepth = 0.75f;
 constexpr XrVector3f kTerrainCentre{0.0f, -0.45f, -1.2f};
+
+// Regenerating takes a deliberate gesture, so that typing or resting fingers don't set it off:
+// point at the terrain, pinch, and hold. Separate thresholds stop a loose pinch from flickering.
+constexpr float kPinchPress = 0.8f, kPinchRelease = 0.5f;
+constexpr XrDuration kPinchHold = 500'000'000;  // nanoseconds
+constexpr float kAimMargin = 0.15f;  // metres around the terrain that still count as pointing at it
 
 // Terrain space (z up, origin at a corner) to world space (y up, centred on kTerrainCentre).
 Mat4 terrainToWorld() {
@@ -37,6 +45,7 @@ App::App(android_app* app) : m_app(app) {
     createInstance();
     m_vk = std::make_unique<VulkanContext>(m_instance, m_system);
     createSession();
+    createActions();
     createSwapchain();
     createRenderPass();
     createFramebuffers();
@@ -70,6 +79,7 @@ App::~App() {
     xrDestroySwapchain(m_swapchain);
     xrDestroySpace(m_space);
     xrDestroySession(m_session);
+    xrDestroyActionSet(m_actionSet);
     m_vk.reset();
     xrDestroyInstance(m_instance);
     LOGI("Shut down");
@@ -83,7 +93,8 @@ void App::createInstance() {
     loaderInfo.applicationContext = m_app->activity->clazz;
     XR_CHECK(initializeLoader(reinterpret_cast<XrLoaderInitInfoBaseHeaderKHR*>(&loaderInfo)));
 
-    const char* extensions[] = {XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME};
+    const char* extensions[] = {XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME,
+                                XR_EXT_HAND_INTERACTION_EXTENSION_NAME};
     XrInstanceCreateInfoAndroidKHR androidInfo{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
     androidInfo.applicationVM = m_app->activity->vm;
     androidInfo.applicationActivity = m_app->activity->clazz;
@@ -125,6 +136,62 @@ void App::createSession() {
     space.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
     space.poseInReferenceSpace.orientation.w = 1;
     XR_CHECK(xrCreateReferenceSpace(m_session, &space, &m_space));
+}
+
+void App::createActions() {
+    XrActionSetCreateInfo setInfo{XR_TYPE_ACTION_SET_CREATE_INFO};
+    strcpy(setInfo.actionSetName, "terrain");
+    strcpy(setInfo.localizedActionSetName, "Terrain");
+    XR_CHECK(xrCreateActionSet(m_instance, &setInfo, &m_actionSet));
+
+    auto path = [&](const std::string& text) {
+        XrPath p;
+        XR_CHECK(xrStringToPath(m_instance, text.c_str(), &p));
+        return p;
+    };
+    const std::array<XrPath, 2> handPaths{path("/user/hand/left"), path("/user/hand/right")};
+    auto createAction = [&](XrActionType type, const char* name, const char* label) {
+        XrActionCreateInfo info{XR_TYPE_ACTION_CREATE_INFO};
+        info.actionType = type;
+        strcpy(info.actionName, name);
+        strcpy(info.localizedActionName, label);
+        info.countSubactionPaths = handPaths.size();
+        info.subactionPaths = handPaths.data();
+        XrAction action;
+        XR_CHECK(xrCreateAction(m_actionSet, &info, &action));
+        return action;
+    };
+    m_pinch = createAction(XR_ACTION_TYPE_FLOAT_INPUT, "pinch", "Regenerate terrain (hold)");
+    m_pinchReady = createAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "pinch_ready", "Hand ready to pinch");
+    m_aim = createAction(XR_ACTION_TYPE_POSE_INPUT, "aim", "Point at terrain");
+
+    auto suggest = [&](const char* profile, const std::vector<std::pair<XrAction, std::string>>& inputs) {
+        std::vector<XrActionSuggestedBinding> bindings;
+        for (const char* hand : {"/user/hand/left", "/user/hand/right"})
+            for (const auto& [action, input] : inputs) bindings.push_back({action, path(hand + input)});
+        XrInteractionProfileSuggestedBinding suggested{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+        suggested.interactionProfile = path(profile);
+        suggested.countSuggestedBindings = uint32_t(bindings.size());
+        suggested.suggestedBindings = bindings.data();
+        XR_CHECK(xrSuggestInteractionProfileBindings(m_instance, &suggested));
+    };
+    suggest("/interaction_profiles/ext/hand_interaction_ext",
+            {{m_pinch, "/input/pinch_ext/value"}, {m_pinchReady, "/input/pinch_ext/ready_ext"}, {m_aim, "/input/aim/pose"}});
+    suggest("/interaction_profiles/khr/simple_controller", {{m_pinch, "/input/select/click"}, {m_aim, "/input/aim/pose"}});
+
+    for (size_t i = 0; i < m_hands.size(); ++i) {
+        m_hands[i].path = handPaths[i];
+        XrActionSpaceCreateInfo space{XR_TYPE_ACTION_SPACE_CREATE_INFO};
+        space.action = m_aim;
+        space.subactionPath = handPaths[i];
+        space.poseInActionSpace.orientation.w = 1;
+        XR_CHECK(xrCreateActionSpace(m_session, &space, &m_hands[i].aim));
+    }
+
+    XrSessionActionSetsAttachInfo attach{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
+    attach.countActionSets = 1;
+    attach.actionSets = &m_actionSet;
+    XR_CHECK(xrAttachSessionActionSets(m_session, &attach));
 }
 
 void App::createSwapchain() {
@@ -263,6 +330,8 @@ void App::pollXrEvents() {
     while (xrPollEvent(m_instance, &event) == XR_SUCCESS) {
         if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED)
             onSessionState(reinterpret_cast<XrEventDataSessionStateChanged&>(event).state);
+        else if (event.type == XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED)
+            logInteractionProfiles();
         else if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING)
             onSessionState(XR_SESSION_STATE_LOSS_PENDING);
         event = {XR_TYPE_EVENT_DATA_BUFFER};
@@ -296,10 +365,91 @@ void App::onSessionState(XrSessionState state) {
     }
 }
 
+void App::pollInput(XrTime displayTime) {
+    const XrActiveActionSet active{m_actionSet, XR_NULL_PATH};
+    XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};
+    sync.countActiveActionSets = 1;
+    sync.activeActionSets = &active;
+    XR_CHECK(xrSyncActions(m_session, &sync));  // without focus this succeeds and actions read as inactive
+
+    for (Hand& hand : m_hands) updateHand(hand, displayTime);
+}
+
+void App::updateHand(Hand& hand, XrTime displayTime) {
+    XrActionStateGetInfo get{XR_TYPE_ACTION_STATE_GET_INFO};
+    get.subactionPath = hand.path;
+    get.action = m_pinch;
+    XrActionStateFloat pinch{XR_TYPE_ACTION_STATE_FLOAT};
+    XR_CHECK(xrGetActionStateFloat(m_session, &get, &pinch));
+    const float value = pinch.isActive ? pinch.currentState : 0.0f;
+
+    if (!hand.pinching) {
+        if (value < kPinchPress) return;
+        get.action = m_pinchReady;
+        XrActionStateBoolean ready{XR_TYPE_ACTION_STATE_BOOLEAN};
+        XR_CHECK(xrGetActionStateBoolean(m_session, &get, &ready));
+        hand.pinching = true;
+        hand.used = false;
+        hand.ready = !ready.isActive || ready.currentState;  // controllers don't report readiness
+        hand.onTerrain = pointsAtTerrain(hand, displayTime);
+        hand.pinchStart = displayTime;
+        return;
+    }
+
+    const XrDuration held = displayTime - hand.pinchStart;
+    if (value < kPinchRelease) {
+        hand.pinching = false;
+        if (!hand.used) LOGI("Pinch ignored: held %.2f s, on terrain %d, ready %d", held * 1e-9, hand.onTerrain, hand.ready);
+    } else if (!hand.used && hand.onTerrain && hand.ready && held >= kPinchHold) {
+        LOGI("Regenerating terrain");
+        hand.used = true;
+        m_terrain->reset();
+        m_growing = true;
+    }
+}
+
+// Casts the hand's aim ray against the terrain's bounding box, in terrain space.
+bool App::pointsAtTerrain(const Hand& hand, XrTime displayTime) const {
+    XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
+    XR_CHECK(xrLocateSpace(hand.aim, m_space, displayTime, &location));
+    const XrSpaceLocationFlags valid = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    if ((location.locationFlags & valid) != valid) return false;
+
+    const Mat4 aim = rigidInverse(terrainToWorld()) * fromPose(location.pose);
+    const float high[3] = {m_terrain->width() + kAimMargin, m_terrain->depth() + kAimMargin, m_terrain->maxHeight() + kAimMargin};
+    float enter = 0, leave = INFINITY;
+    for (int axis = 0; axis < 3; ++axis) {
+        const float origin = aim.m[12 + axis], direction = -aim.m[8 + axis];  // aim poses point along -z
+        if (std::abs(direction) < 1e-6f) {
+            if (origin < -kAimMargin || origin > high[axis]) return false;
+            continue;
+        }
+        const float a = (-kAimMargin - origin) / direction, b = (high[axis] - origin) / direction;
+        enter = std::max(enter, std::min(a, b));
+        leave = std::min(leave, std::max(a, b));
+    }
+    return enter <= leave;
+}
+
+void App::logInteractionProfiles() {
+    for (const char* hand : {"/user/hand/left", "/user/hand/right"}) {
+        XrPath path;
+        XR_CHECK(xrStringToPath(m_instance, hand, &path));
+        XrInteractionProfileState profile{XR_TYPE_INTERACTION_PROFILE_STATE};
+        XR_CHECK(xrGetCurrentInteractionProfile(m_session, path, &profile));
+        char name[XR_MAX_PATH_LENGTH] = "none";
+        uint32_t length = 0;
+        if (profile.interactionProfile != XR_NULL_PATH)
+            XR_CHECK(xrPathToString(m_instance, profile.interactionProfile, sizeof(name), &length, name));
+        LOGI("%s: %s", hand, name);
+    }
+}
+
 void App::renderFrame() {
     XrFrameState state{XR_TYPE_FRAME_STATE};
     XR_CHECK(xrWaitFrame(m_session, nullptr, &state));
     XR_CHECK(xrBeginFrame(m_session, nullptr));
+    pollInput(state.predictedDisplayTime);
 
     std::array<XrCompositionLayerProjectionView, 2> views;
     XrCompositionLayerProjection projectionLayer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
