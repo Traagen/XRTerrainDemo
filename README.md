@@ -1,0 +1,172 @@
+d# XR Terrain Demo
+
+Grows a small, photorealistic landscape on a real table, floor or bed in front of you.
+
+It runs in two places, from the same terrain, rendering and control panel code:
+
+- **Android XR**, as a native OpenXR and Vulkan app. It finds surfaces in the room, places the terrain on one, and hides the parts that are behind real objects or your hands.
+- **Windows**, in an ordinary window with a mouse and keyboard. It needs no headset, which makes it handy for working on the terrain itself.
+
+This is a port of the DirectX version of [HoloLensTerrainGenDemo](https://github.com/Traagen/HoloLensTerrainGenDemo).
+
+![The Windows version](docs/terrain.jpg)
+
+## Features
+
+- Two terrain generators: **fault formation**, from the original demo, and **filtered noise**, which shapes white noise with a pink noise filter through a 2D FFT.
+- Erosion by simulated raindrops, which carve gullies and fill hollows.
+- Photoscanned grass, soil, rock, scree and snow, placed by height, slope and what the erosion did.
+- Soft shadows and sky light, recalculated whenever the terrain changes.
+- Terrains from 15 cm a side up to 8 m², enough for a full-size snooker table.
+- A control panel with sliders for size, height and the generator settings.
+
+## Windows
+
+### You need
+
+- Windows 10 or 11 on a 64-bit PC, and a graphics driver with Vulkan 1.1
+- [Visual Studio](https://visualstudio.microsoft.com/downloads/) or its Build Tools, with **Desktop development with C++**
+- Two packages from the Android SDK, which provide the shader compiler, the Vulkan headers and the build tools:
+  - NDK 29.0.14206865
+  - CMake 3.31.6
+
+The easiest way to get the SDK packages is [Android Studio](https://developer.android.com/studio): open **SDK Manager > SDK Tools** and tick **Show Package Details** to choose the exact versions. You don't need the Vulkan SDK.
+
+### Build and run
+
+In PowerShell, from the project folder:
+
+```powershell
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"   # wherever your Android SDK is
+.\windows\run.bat          # builds, then starts the app
+.\windows\run.bat build    # only builds
+```
+
+The program ends up in `windows\build\TerrainDemo.exe`. Close it before you build again, because Windows can't replace a program that is running.
+
+### Controls
+
+| Input | Action |
+|---|---|
+| Drag | Turn the view |
+| Right-drag or middle-drag | Move the view |
+| Mouse wheel | Zoom |
+| Left / Right | Change the width |
+| Up / Down | Change the depth |
+| Page Up / Page Down | Change the height |
+| R or Space | Grow a new terrain |
+| G | Show or hide the generator settings |
+| P | Show the panel in the room, as on the headset |
+| Home | Reset the view |
+
+## Android XR
+
+### You need
+
+- An Android XR headset or glasses with Android 14 (API 34) or later, OpenXR 1.1 and Vulkan 1.1. The app is developed on the XREAL Aura and hasn't been tried on other devices. The Android XR emulator doesn't support OpenXR apps.
+- JDK 17 or later. The one inside Android Studio works.
+- The Android SDK with these packages:
+  - Android SDK Platform 37
+  - Android SDK Build-Tools 37.0.0
+  - Android SDK Platform-Tools
+  - NDK 29.0.14206865
+  - CMake 3.31.6
+
+The Gradle wrapper downloads Gradle and the OpenXR loader by itself.
+
+### Build
+
+In PowerShell, from the project folder:
+
+```powershell
+$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"   # or another JDK
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+.\gradlew.bat assembleDebug
+```
+
+This makes `app\build\outputs\apk\debug\app-debug.apk`. You can also open the project folder in Android Studio and press **Run**.
+
+### Install and run
+
+1. On the headset, turn on developer options and USB debugging.
+2. Connect it to the PC and accept the prompt on the headset.
+3. Install and start the app:
+
+```powershell
+$adb = "$env:ANDROID_HOME\platform-tools\adb.exe"
+& $adb install -r app\build\outputs\apk\debug\app-debug.apk
+& $adb shell am start -n com.traagen.xrterraindemo/android.app.NativeActivity
+```
+
+After that you can also start it from the headset's app list, as **XR Terrain**.
+
+The app asks for two permissions:
+
+| Permission | Used for | Without it |
+|---|---|---|
+| Scene understanding | Finding surfaces, and hiding the terrain behind real objects | A 1 x 0.75 m terrain floats in front of you |
+| Hand tracking | Hiding the terrain behind your hands | Your hands don't cover the terrain properly |
+
+### Controls
+
+1. Look around slowly, so that the headset can map the room. Surfaces with enough room get an outline.
+2. Point at a surface and look towards it. A preview shows where the terrain will go.
+3. Pinch and hold for half a second to place it.
+
+| Gesture | Action |
+|---|---|
+| Point at the terrain, then pinch and hold for half a second | Grow a new terrain |
+| Keep holding for two seconds | Remove the terrain and choose another surface |
+| Point at the panel and pinch | Press a button, or drag a slider |
+
+Only the hand that points closest to where you look is used, so the other one can rest.
+
+### Troubleshooting
+
+Read the app's log with:
+
+```powershell
+& $adb logcat -v time -s XRTerrain:V
+```
+
+To compare the two ways of hiding the terrain behind real objects, `& $adb shell setprop debug.xrterrain.occlusion mesh` uses only the room mesh, and `both` adds the live depth sensor again.
+
+## Generator settings
+
+| Setting | Generator | What it does |
+|---|---|---|
+| Steps | Faults | How many rounds of faults are added up |
+| Fault levels | Faults | How many times each round splits the ground |
+| Fine detail | Faults | How strong the smaller faults are |
+| Fault angle | Faults | How far faults stray from a right angle |
+| Smoothing | Faults | How much every step is smoothed |
+| Pink filter | Noise | Higher values weaken short waves, for smoother hills |
+| Hill size | Noise | Size of the largest hills |
+| Wide valleys | Noise | Higher values widen the valleys and sharpen the peaks |
+| Edge slope | Both | How steeply the ground rises from the border |
+| Erosion | Both | How much rain falls once the terrain has its shape |
+| Growth speed | Both | Steps for each frame |
+
+Fault settings that need the terrain to grow again take effect when you let go of the slider. The others change it as you drag.
+
+## Project layout
+
+| Path | Contents |
+|---|---|
+| `app/src/main/cpp` | The headset app, and the code that both versions share |
+| `app/src/main/cpp/shaders` | GLSL shaders, which both builds compile |
+| `app/src/main/assets` | The font, and the materials for the headset (ASTC) |
+| `windows` | The Windows app, its build files and its materials (BC7) |
+| `tools/pack_materials.py` | Makes the material files from the original scans |
+
+The terrain is in `Terrain`, `SpectralNoise`, `Erosion` and `TerrainLighting`, its drawing in `TerrainRenderer`, and the control panel in `Hud`.
+
+You only need `tools/pack_materials.py` to change the materials. The start of the script explains how to use it.
+
+## Credits
+
+- Terrain materials from [Poly Haven](https://polyhaven.com) (CC0): Rocky Terrain 02, Aerial Ground Rock, Rock Face 03, Gray Rocks and Snow 02
+- [PocketFFT](https://github.com/mreineck/pocketfft) (BSD 3-Clause)
+- [stb_truetype](https://github.com/nothings/stb) (public domain or MIT)
+- [Roboto](https://github.com/googlefonts/roboto) font
+- [OpenXR loader](https://github.com/KhronosGroup/OpenXR-SDK-Source) (Apache 2.0)
