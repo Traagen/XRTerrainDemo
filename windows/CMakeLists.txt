@@ -39,7 +39,7 @@ target_compile_options(TerrainDemo PRIVATE /W4 /utf-8 /permissive-)
 set_source_files_properties(${SHARED}/TerrainLighting.cpp PROPERTIES COMPILE_OPTIONS /fp:fast)  # allows vector instructions
 target_link_libraries(TerrainDemo PRIVATE ${VULKAN_LIB} user32)
 
-foreach(ASSET terrainDiffuse.dds Roboto-Medium.ttf)
+foreach(ASSET ${ASSETS}/Roboto-Medium.ttf ${CMAKE_CURRENT_SOURCE_DIR}/assets/material-color.txar ${CMAKE_CURRENT_SOURCE_DIR}/assets/material-surface.txar)
     add_custom_command(TARGET TerrainDemo POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ASSETS}/${ASSET} $<TARGET_FILE_DIR:TerrainDemo>)
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ASSET} $<TARGET_FILE_DIR:TerrainDemo>)
 endforeach()

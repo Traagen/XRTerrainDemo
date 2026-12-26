@@ -8,11 +8,18 @@
 layout(push_constant) uniform Push { mat4 modelViewProjection[2]; };
 layout(set = 0, binding = 0) uniform sampler2D heightmap;
 
+layout(set = 0, binding = 2) uniform Shading {
+    vec4 eyes[2];
+    vec3 toSun;
+    float heightScale;
+};
+
 layout(location = 0) in vec2 inPosition;
 layout(location = 1) in vec2 inUv;
 layout(location = 0) out vec2 outUv;
-layout(location = 1) out float outHeight;
-layout(location = 2) out float outVisibility;
+layout(location = 1) out vec3 outPosition;
+layout(location = 2) out vec3 outToEye;
+layout(location = 3) out float outVisibility;
 
 // How far one depth image shows something new, which the mesh lacks, in front of a point, from 0 to 1, and how much
 // of that is known.
@@ -60,7 +67,8 @@ float visibility(vec3 position) {
 
 void main() {
     outUv = inUv;
-    outHeight = textureLod(heightmap, inUv, 0.0).r;
-    outVisibility = visibility(vec3(inPosition, outHeight));
-    gl_Position = modelViewProjection[gl_ViewIndex] * vec4(inPosition, outHeight, 1.0);
+    outPosition = vec3(inPosition, textureLod(heightmap, inUv, 0.0).r);
+    outToEye = eyes[gl_ViewIndex].xyz - outPosition;
+    outVisibility = visibility(outPosition);
+    gl_Position = modelViewProjection[gl_ViewIndex] * vec4(outPosition, 1.0);
 }

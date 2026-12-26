@@ -13,9 +13,9 @@ Mat4 terrainToWorld(const XrPosef& pose, const Terrain& terrain);
 // Draws a Terrain as a grid displaced in the vertex shader, to both eyes in one pass.
 class TerrainRenderer {
 public:
-    // Takes the contents of terrainDiffuse.dds.
-    TerrainRenderer(const VulkanContext& vk, const std::vector<uint8_t>& diffuse, VkRenderPass renderPass,
-                    VkSampleCountFlagBits samples, VkDescriptorSetLayout depthLayout);
+    // Takes the contents of the two material files, which tools/pack_materials.py makes.
+    TerrainRenderer(const VulkanContext& vk, const std::vector<uint8_t>& materialColor, const std::vector<uint8_t>& materialSurface,
+                    VkRenderPass renderPass, VkSampleCountFlagBits samples, VkDescriptorSetLayout depthLayout);
     ~TerrainRenderer();
     TerrainRenderer(const TerrainRenderer&) = delete;
     TerrainRenderer& operator=(const TerrainRenderer&) = delete;
@@ -31,19 +31,20 @@ private:
     void destroyTerrain();
     void createGrid(const Terrain& terrain);
     void createMaps(const Terrain& terrain);
-    void loadDiffuse(const std::vector<uint8_t>& file);
+    Image loadMaterials(const std::vector<uint8_t>& file) const;
     void createDescriptors();
     void bindImage(uint32_t binding, VkSampler sampler, VkImageView view) const;
     void createPipeline(VkRenderPass renderPass, VkSampleCountFlagBits samples, VkDescriptorSetLayout depthLayout);
 
     const VulkanContext& m_vk;
     uint32_t m_indexCount = 0;
-    Buffer m_vertices, m_indices, m_shading;
-    std::array<Buffer, kFramesInFlight> m_staging;
-    Image m_heightmap, m_light, m_diffuse;
+    Buffer m_vertices, m_indices;
+    std::array<Buffer, kFramesInFlight> m_staging, m_shading;
+    Image m_heightmap, m_light, m_materialColor, m_materialSurface;
+    float m_heightScale = 1;
     TerrainLighting m_lighting;
     std::vector<uint32_t> m_lightTexels;
-    VkSampler m_mapSampler = VK_NULL_HANDLE, m_diffuseSampler = VK_NULL_HANDLE;
+    VkSampler m_mapSampler = VK_NULL_HANDLE, m_materialSampler = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_setLayout = VK_NULL_HANDLE;
     VkDescriptorPool m_descriptorPool = VK_NULL_HANDLE;
     std::array<VkDescriptorSet, kFramesInFlight> m_sets{};

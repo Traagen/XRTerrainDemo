@@ -74,6 +74,11 @@ VulkanContext::VulkanContext(VulkanPlatform& platform) {
     VkPhysicalDeviceFeatures features{};
     features.samplerAnisotropy = VK_TRUE;
     features.fillModeNonSolid = VK_TRUE;
+    // Headsets have one of these and graphics cards the other.
+    VkPhysicalDeviceFeatures supported;
+    vkGetPhysicalDeviceFeatures(physicalDevice, &supported);
+    features.textureCompressionASTC_LDR = supported.textureCompressionASTC_LDR;
+    features.textureCompressionBC = supported.textureCompressionBC;
     VkDeviceCreateInfo deviceInfo{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &multiview};
     deviceInfo.queueCreateInfoCount = 1;
     deviceInfo.pQueueCreateInfos = &queueInfo;

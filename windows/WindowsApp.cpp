@@ -116,7 +116,7 @@ WindowsApp::WindowsApp(HINSTANCE instance) {
     }
 
     createNoDepth();
-    m_terrainRenderer = std::make_unique<TerrainRenderer>(*m_vk, readAsset("terrainDiffuse.dds"), m_renderPass, kSamples, m_noDepthLayout);
+    m_terrainRenderer = std::make_unique<TerrainRenderer>(*m_vk, readAsset("material-color.txar"), readAsset("material-surface.txar"), m_renderPass, kSamples, m_noDepthLayout);
     m_overlay = std::make_unique<OverlayRenderer>(*m_vk, readAsset("Roboto-Medium.ttf"), m_renderPass, kSamples);
     newTerrain(std::random_device{}());
     resetView();

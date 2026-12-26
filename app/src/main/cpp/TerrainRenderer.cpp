@@ -14,7 +14,27 @@ const uint32_t kFragmentShader[] = {
 struct Vertex { float x, y, u, v; };
 
 // Matches the uniform block in terrain.frag.
-struct Shading { float toSun[3], heightScale; };
+struct Shading {
+    float eyes[2][4];
+    float toSun[3], heightScale;
+};
+
+// The point that a view projection matrix looks from: the only one with x, y and w all 0.
+void findEye(const Mat4& matrix, float eye[4]) {
+    double rows[3][4];
+    constexpr int kRows[] = {0, 1, 3};
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 4; ++c) rows[r][c] = matrix.m[c * 4 + kRows[r]];
+    auto determinant = [&](int a, int b, int c) {
+        return rows[0][a] * (rows[1][b] * rows[2][c] - rows[1][c] * rows[2][b]) - rows[0][b] * (rows[1][a] * rows[2][c] - rows[1][c] * rows[2][a]) +
+               rows[0][c] * (rows[1][a] * rows[2][b] - rows[1][b] * rows[2][a]);
+    };
+    const double whole = determinant(0, 1, 2);
+    eye[0] = float(-determinant(3, 1, 2) / whole);
+    eye[1] = float(-determinant(0, 3, 2) / whole);
+    eye[2] = float(-determinant(0, 1, 3) / whole);
+    eye[3] = 1;
+}
 
 void barrier(VkCommandBuffer cmd, VkImage image, VkImageSubresourceRange range, VkImageLayout from, VkImageLayout to,
              VkPipelineStageFlags srcStage, VkAccessFlags srcAccess, VkPipelineStageFlags dstStage, VkAccessFlags dstAccess) {
@@ -40,10 +60,11 @@ Mat4 terrainToWorld(const XrPosef& pose, const Terrain& terrain) {
     return fromPose(pose) * m;
 }
 
-TerrainRenderer::TerrainRenderer(const VulkanContext& vk, const std::vector<uint8_t>& diffuse, VkRenderPass renderPass,
-                                 VkSampleCountFlagBits samples, VkDescriptorSetLayout depthLayout) : m_vk(vk) {
-    loadDiffuse(diffuse);
-    m_shading = vk.createMappedBuffer(sizeof(Shading), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+TerrainRenderer::TerrainRenderer(const VulkanContext& vk, const std::vector<uint8_t>& materialColor, const std::vector<uint8_t>& materialSurface,
+                                 VkRenderPass renderPass, VkSampleCountFlagBits samples, VkDescriptorSetLayout depthLayout) : m_vk(vk) {
+    m_materialColor = loadMaterials(materialColor);
+    m_materialSurface = loadMaterials(materialSurface);
+    for (auto& b : m_shading) b = vk.createMappedBuffer(sizeof(Shading), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     createDescriptors();
     createPipeline(renderPass, samples, depthLayout);
 }
@@ -54,9 +75,10 @@ TerrainRenderer::~TerrainRenderer() {
     vkDestroyDescriptorPool(m_vk.device, m_descriptorPool, nullptr);
     vkDestroyDescriptorSetLayout(m_vk.device, m_setLayout, nullptr);
     vkDestroySampler(m_vk.device, m_mapSampler, nullptr);
-    vkDestroySampler(m_vk.device, m_diffuseSampler, nullptr);
-    m_vk.destroy(m_diffuse);
-    m_vk.destroy(m_shading);
+    vkDestroySampler(m_vk.device, m_materialSampler, nullptr);
+    m_vk.destroy(m_materialColor);
+    m_vk.destroy(m_materialSurface);
+    for (auto& b : m_shading) m_vk.destroy(b);
     destroyTerrain();
 }
 
@@ -75,8 +97,7 @@ void TerrainRenderer::setTerrain(const Terrain& terrain) {
     createMaps(terrain);
     bindImage(0, m_mapSampler, m_heightmap.view);
     bindImage(3, m_mapSampler, m_light.view);
-    const auto& sun = TerrainLighting::kToSun;
-    *static_cast<Shading*>(m_shading.mapped) = {{sun[0], sun[1], sun[2]}, 1 / terrain.sizeScale()};
+    m_heightScale = 1 / terrain.sizeScale();
 }
 
 void TerrainRenderer::bindImage(uint32_t binding, VkSampler sampler, VkImageView view) const {
@@ -145,59 +166,49 @@ void TerrainRenderer::upload(VkCommandBuffer cmd, uint32_t frame, const Terrain&
     replace(m_light, m_lightTexels.data(), m_lightTexels.size() * sizeof(uint32_t));
 }
 
-// terrainDiffuse.dds is an uncompressed RGBA8 texture array with no mips, so generate those here.
-void TerrainRenderer::loadDiffuse(const std::vector<uint8_t>& file) {
-    constexpr size_t kHeaderSize = 148;  // magic + DDS_HEADER + DDS_HEADER_DXT10
-    constexpr uint32_t kDxgiR8G8B8A8Unorm = 28;
-    const uint8_t* bytes = file.data();
-    const size_t length = file.size();
-    if (length < kHeaderSize) FATAL("terrainDiffuse.dds is unreadable");
-    auto field = [&](size_t offset) { uint32_t v; memcpy(&v, bytes + offset, 4); return v; };
-    const uint32_t height = field(12), width = field(16), fileMips = std::max(field(28), 1u), layers = field(140);
-    const size_t size = size_t(width) * height * layers * 4;
-    if (memcmp(bytes, "DDS ", 4) || memcmp(bytes + 84, "DX10", 4) || field(128) != kDxgiR8G8B8A8Unorm ||
-        fileMips != 1 || layers != 4 || length < kHeaderSize + size)
-        FATAL("terrainDiffuse.dds is not the expected RGBA8 array");
+// Copies a compressed texture array to the GPU. tools/pack_materials.py describes the format.
+Image TerrainRenderer::loadMaterials(const std::vector<uint8_t>& file) const {
+    struct { char name[4]; uint32_t format, width, height, layers, mips; } header;
+    if (file.size() < sizeof(header)) FATAL("A material file is unreadable");
+    memcpy(&header, file.data(), sizeof(header));
+    if (memcmp(header.name, "TXAR", 4) || header.mips == 0 || header.mips > 16) FATAL("A material file has an unexpected format");
+    const auto format = VkFormat(header.format);
+    VkFormatProperties properties;
+    vkGetPhysicalDeviceFormatProperties(m_vk.physicalDevice, format, &properties);
+    if (!(properties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) FATAL("This GPU can't read texture format %u", header.format);
 
+    const bool astc = format == VK_FORMAT_ASTC_6x6_UNORM_BLOCK || format == VK_FORMAT_ASTC_6x6_SRGB_BLOCK;
+    if (!astc && format != VK_FORMAT_BC7_UNORM_BLOCK && format != VK_FORMAT_BC7_SRGB_BLOCK) FATAL("Unknown texture format %u", header.format);
+    const uint32_t block = astc ? 6 : 4;
+    std::vector<VkBufferImageCopy> copies(header.mips);
+    VkDeviceSize size = 0;
+    for (uint32_t mip = 0; mip < header.mips; ++mip) {
+        const uint32_t width = std::max(header.width >> mip, 1u), height = std::max(header.height >> mip, 1u);
+        copies[mip].bufferOffset = size;
+        copies[mip].imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, 0, header.layers};
+        copies[mip].imageExtent = {width, height, 1};
+        size += VkDeviceSize((width + block - 1) / block) * ((height + block - 1) / block) * 16 * header.layers;
+    }
+    if (file.size() != sizeof(header) + size) FATAL("A material file has the wrong length");
     Buffer staging = m_vk.createMappedBuffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-    memcpy(staging.mapped, bytes + kHeaderSize, size);
+    memcpy(staging.mapped, file.data() + sizeof(header), size_t(size));
 
-    uint32_t mips = 1;
-    while (std::max(width, height) >> mips) ++mips;
-    ImageDesc desc{VK_FORMAT_R8G8B8A8_SRGB, width, height};
-    desc.layers = layers;
-    desc.mips = mips;
-    desc.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    ImageDesc desc{format, header.width, header.height};
+    desc.layers = header.layers;
+    desc.mips = header.mips;
+    desc.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     desc.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
-    m_diffuse = m_vk.createImage(desc);
-
+    const Image image = m_vk.createImage(desc);
     m_vk.submitAndWait([&](VkCommandBuffer cmd) {
-        const VkPipelineStageFlags transfer = VK_PIPELINE_STAGE_TRANSFER_BIT;
-        auto mipRange = [&](uint32_t first, uint32_t count) { return VkImageSubresourceRange{VK_IMAGE_ASPECT_COLOR_BIT, first, count, 0, layers}; };
-        barrier(cmd, m_diffuse.handle, mipRange(0, mips), VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, transfer, VK_ACCESS_TRANSFER_WRITE_BIT);
-        VkBufferImageCopy copy{};
-        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, layers};
-        copy.imageExtent = {width, height, 1};
-        vkCmdCopyBufferToImage(cmd, staging.handle, m_diffuse.handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
-        for (uint32_t mip = 1; mip < mips; ++mip) {
-            barrier(cmd, m_diffuse.handle, mipRange(mip - 1, 1), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                    transfer, VK_ACCESS_TRANSFER_WRITE_BIT, transfer, VK_ACCESS_TRANSFER_READ_BIT);
-            auto extent = [&](uint32_t m) { return VkOffset3D{int32_t(std::max(width >> m, 1u)), int32_t(std::max(height >> m, 1u)), 1}; };
-            VkImageBlit blit{};
-            blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip - 1, 0, layers};
-            blit.srcOffsets[1] = extent(mip - 1);
-            blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, 0, layers};
-            blit.dstOffsets[1] = extent(mip);
-            vkCmdBlitImage(cmd, m_diffuse.handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m_diffuse.handle,
-                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
-        }
-        barrier(cmd, m_diffuse.handle, mipRange(0, mips - 1), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                transfer, 0, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
-        barrier(cmd, m_diffuse.handle, mipRange(mips - 1, 1), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                transfer, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+        const VkImageSubresourceRange all{VK_IMAGE_ASPECT_COLOR_BIT, 0, header.mips, 0, header.layers};
+        barrier(cmd, image.handle, all, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        vkCmdCopyBufferToImage(cmd, staging.handle, image.handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, uint32_t(copies.size()), copies.data());
+        barrier(cmd, image.handle, all, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
     });
     m_vk.destroy(staging);
+    return image;
 }
 
 void TerrainRenderer::createDescriptors() {
@@ -210,19 +221,20 @@ void TerrainRenderer::createDescriptors() {
     sampler.maxLod = VK_LOD_CLAMP_NONE;
     sampler.anisotropyEnable = VK_TRUE;
     sampler.maxAnisotropy = 4;
-    VK_CHECK(vkCreateSampler(m_vk.device, &sampler, nullptr, &m_diffuseSampler));
+    VK_CHECK(vkCreateSampler(m_vk.device, &sampler, nullptr, &m_materialSampler));
 
     const VkDescriptorSetLayoutBinding bindings[] = {
         {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
         {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-        {2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-        {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
+        {2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
     VkDescriptorSetLayoutCreateInfo layout{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     layout.bindingCount = std::size(bindings);
     layout.pBindings = bindings;
     VK_CHECK(vkCreateDescriptorSetLayout(m_vk.device, &layout, nullptr, &m_setLayout));
 
-    const VkDescriptorPoolSize poolSizes[] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 3 * kFramesInFlight},
+    const VkDescriptorPoolSize poolSizes[] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4 * kFramesInFlight},
                                               {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFramesInFlight}};
     VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pool.maxSets = kFramesInFlight;
@@ -236,15 +248,16 @@ void TerrainRenderer::createDescriptors() {
     alloc.descriptorSetCount = kFramesInFlight;
     alloc.pSetLayouts = layouts.data();
     VK_CHECK(vkAllocateDescriptorSets(m_vk.device, &alloc, m_sets.data()));
-    bindImage(1, m_diffuseSampler, m_diffuse.view);
-    const VkDescriptorBufferInfo shading{m_shading.handle, 0, VK_WHOLE_SIZE};
-    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-    write.dstBinding = 2;
-    write.descriptorCount = 1;
-    write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    write.pBufferInfo = &shading;
-    for (VkDescriptorSet set : m_sets) {
-        write.dstSet = set;
+    bindImage(1, m_materialSampler, m_materialColor.view);
+    bindImage(4, m_materialSampler, m_materialSurface.view);
+    for (uint32_t i = 0; i < kFramesInFlight; ++i) {
+        const VkDescriptorBufferInfo shading{m_shading[i].handle, 0, VK_WHOLE_SIZE};
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet = m_sets[i];
+        write.dstBinding = 2;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        write.pBufferInfo = &shading;
         vkUpdateDescriptorSets(m_vk.device, 1, &write, 0, nullptr);
     }
 }
@@ -272,6 +285,10 @@ void TerrainRenderer::createPipeline(VkRenderPass renderPass, VkSampleCountFlagB
 }
 
 void TerrainRenderer::draw(VkCommandBuffer cmd, uint32_t frame, const std::array<Mat4, 2>& modelViewProjection, VkDescriptorSet depth) const {
+    auto& shading = *static_cast<Shading*>(m_shading[frame].mapped);
+    for (int i = 0; i < 2; ++i) findEye(modelViewProjection[i], shading.eyes[i]);
+    std::copy_n(TerrainLighting::kToSun, 3, shading.toSun);
+    shading.heightScale = m_heightScale;
     const VkDescriptorSet sets[] = {m_sets[frame], depth};
     const VkDeviceSize offset = 0;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline);

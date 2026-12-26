@@ -73,7 +73,7 @@ App::App(android_app* app) : m_app(app) {
     }
 
     m_liveDepth = std::make_unique<LiveDepth>(*m_vk);
-    m_terrainRenderer = std::make_unique<TerrainRenderer>(*m_vk, readAsset("terrainDiffuse.dds"), m_renderPass, kSamples, m_liveDepth->setLayout());
+    m_terrainRenderer = std::make_unique<TerrainRenderer>(*m_vk, readAsset("material-color.txar"), readAsset("material-surface.txar"), m_renderPass, kSamples, m_liveDepth->setLayout());
     m_overlay = std::make_unique<OverlayRenderer>(*m_vk, readAsset("Roboto-Medium.ttf"), m_renderPass, kSamples);
     m_sceneMeshRenderer = std::make_unique<SceneMeshRenderer>(*m_vk, m_renderPass, kSamples, m_liveDepth->setLayout());
 

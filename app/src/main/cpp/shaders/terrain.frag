@@ -1,71 +1,113 @@
 #version 450
-// Blends four textures by height and slope, as PixelShader.hlsl did. TerrainLighting works out the shadows.
-// Layers: 0 low ground, 1 low slopes, 2 mid height and cliffs, 3 peaks. Alpha holds a blend height.
+// Covers the terrain with photoscanned materials, chosen by height and slope. TerrainLighting works out the shadows.
 
-layout(set = 0, binding = 1) uniform sampler2DArray diffuseMaps;
+// One layer for each material. The order matches tools/pack_materials.py.
+const int kGrass = 0, kSoil = 1, kRock = 2, kScree = 3, kSnow = 4, kMaterials = 5;
+layout(set = 0, binding = 1) uniform sampler2DArray materialColor;    // alpha is a height for blending
+layout(set = 0, binding = 4) uniform sampler2DArray materialSurface;  // normal in xy, roughness, openness to the sky
 
 layout(set = 0, binding = 2) uniform Shading {
+    vec4 eyes[2];
     vec3 toSun;
-    float heightScale;  // makes heights comparable with those of the original demo, whatever the size of the terrain
+    float heightScale;  // makes heights comparable, whatever the size of the terrain
 };
 // Normal in xy, then how much of the sun and the sky each point can see.
 layout(set = 0, binding = 3) uniform sampler2D lightMap;
 
 layout(location = 0) in vec2 inUv;
-layout(location = 1) in float inHeight;
-layout(location = 2) in float inVisibility;
+layout(location = 1) in vec3 inPosition;  // metres
+layout(location = 2) in vec3 inToEye;
+layout(location = 3) in float inVisibility;
 layout(location = 0) out vec4 outColor;
 
-// Sampled once, outside any branch, so that mip selection is always well defined.
-vec4 layers[4];
+// Metres covered by each scan. These are landscapes seen from the air, so they are far smaller than in reality.
+const float kTile[kMaterials] = float[](0.45, 0.40, 0.22, 0.10, 0.35);
+const float kBumps[kMaterials] = float[](1.0, 1.0, 1.3, 1.0, 0.6);
 
-vec4 blendLayers(vec4 a, float weightA, vec4 b, float weightB) {
-    const float depth = 0.2;
-    float cutoff = max(a.a + weightA, b.a + weightB) - depth;
-    float wa = max(a.a + weightA - cutoff, 0.0);
-    float wb = max(b.a + weightB - cutoff, 0.0);
-    return (a * wa + b * wb) / (wa + wb);
+vec3 positionDx, positionDy, terrainNormal;
+// Weighted sums over the materials.
+vec3 color = vec3(0.0), normal = vec3(0.0);
+float roughness = 0.0, openness = 0.0, total = 0.0;
+
+// Adds a scan projected along one axis. The tangents are the directions of its right and up edges.
+void project(int layer, float weight, vec3 right, vec3 up) {
+    // Image rows run downwards.
+    mat3x2 toUv = transpose(mat2x3(right, -up)) / kTile[layer];
+    vec2 uv = toUv * inPosition, dx = toUv * positionDx, dy = toUv * positionDy;
+    vec4 c = textureGrad(materialColor, vec3(uv, layer), dx, dy);
+    vec4 s = textureGrad(materialSurface, vec3(uv, layer), dx, dy);
+    // The higher parts of each material cover the lower parts of the other.
+    weight *= exp2(c.a * 7.0);
+    vec2 bump = (s.xy * 2.0 - 1.0) * kBumps[layer];
+    color += c.rgb * weight;
+    normal += normalize(terrainNormal + right * bump.x + up * bump.y) * weight;
+    roughness += s.z * weight;
+    openness += s.w * weight;
+    total += weight;
 }
 
-vec4 byHeight(float height, vec4 low, vec4 mid, vec4 high) {
-    const float transition = 0.2, blendStart = 0.1, blendEnd = 0.3;
-    if (height < transition) {
-        float t = clamp((height - blendStart) / (transition - blendStart), 0.0, 1.0);
-        return t == 0.0 ? low : blendLayers(low, 1.0 - t, mid, t);
-    }
-    float t = clamp((height - transition) / (blendEnd - transition), 0.0, 1.0);
-    return t == 1.0 ? high : blendLayers(mid, 1.0 - t, high, t);
+void cover(int layer, float weight) {
+    if (weight > 0.01) project(layer, weight, vec3(1, 0, 0), vec3(0, 1, 0));
 }
 
-vec3 bySlope(float slope, float height) {
-    vec4 steep = byHeight(height, layers[1], layers[2], layers[3]);
-    if (slope < 0.6) {
-        float t = slope / 0.6;
-        return blendLayers(byHeight(height, layers[0], layers[2], layers[3]), 1.0 - t, steep, t).rgb;
-    }
-    if (slope < 0.7) {
-        float t = (slope - 0.6) / 0.1;
-        return blendLayers(steep, 1.0 - t, layers[2], t).rgb;
-    }
-    return layers[2].rgb;
+// Steep ground would stretch a scan that is projected from above, so use the sides as well.
+void coverAllSides(int layer, float weight) {
+    if (weight <= 0.01) return;
+    vec3 sides = pow(abs(terrainNormal), vec3(4.0));
+    sides /= sides.x + sides.y + sides.z;
+    if (sides.x > 0.05) project(layer, weight * sides.x, vec3(0, 1, 0), vec3(0, 0, 1));
+    if (sides.y > 0.05) project(layer, weight * sides.y, vec3(1, 0, 0), vec3(0, 0, 1));
+    if (sides.z > 0.05) project(layer, weight * sides.z, vec3(1, 0, 0), vec3(0, 1, 0));
+}
+
+// How much light a rough surface reflects like a mirror would (GGX, with Schlick's approximations).
+float specular(vec3 n, vec3 toEye, float lit) {
+    vec3 between = normalize(toEye + toSun);
+    float a = roughness * roughness, a2 = a * a, k = a * 0.5;
+    float nh = max(dot(n, between), 0.0), nv = max(dot(n, toEye), 0.05);
+    float d = nh * nh * (a2 - 1.0) + 1.0;
+    float fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(toEye, between), 0.0), 5.0);
+    return fresnel * a2 / (4.0 * d * d * (nv * (1.0 - k) + k) * (lit * (1.0 - k) + k));
 }
 
 // Bright colours fade towards white instead of being cut off. Approximates the ACES film curve.
 vec3 toneMap(vec3 c) { return clamp(c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0); }
 
 void main() {
-    for (int i = 0; i < 4; ++i) layers[i] = texture(diffuseMaps, vec3(inUv * 10.0, i));
+    positionDx = dFdx(inPosition);
+    positionDy = dFdy(inPosition);
     vec4 light = texture(lightMap, inUv);
-    vec3 normal = vec3(light.xy * 2.0 - 1.0, 0.0);
-    normal.z = sqrt(max(1.0 - dot(normal.xy, normal.xy), 0.01));
-    normal = normalize(normal);
-    vec3 color = bySlope(acos(normal.z), inHeight * heightScale);
+    terrainNormal = vec3(light.xy * 2.0 - 1.0, 0.0);
+    terrainNormal.z = sqrt(max(1.0 - dot(terrainNormal.xy, terrainNormal.xy), 0.01));
 
-    const vec3 sunColor = vec3(1.50, 1.30, 1.02), skyColor = vec3(0.12, 0.165, 0.24);
-    vec3 sun = sunColor * max(dot(normal, toSun), 0.0) * light.z;
+    // A scan enlarged until it only shows broad patches. It hides the repetition of the others and roughens their borders.
+    vec2 patchUv = mat2(0.8, 0.6, -0.6, 0.8) * inPosition.xy;
+    float patches = dot(texture(materialColor, vec3(patchUv / 1.7, kSoil)).rgb, vec3(3.0)) - 1.2;
+    float detail = texture(materialColor, vec3(patchUv / 0.27, kScree)).a - 0.5;
+
+    float slope = acos(min(terrainNormal.z, 1.0)) + patches * 0.12 + detail * 0.15;
+    float height = inPosition.z * heightScale + patches * 0.02 + detail * 0.04;
+    float rock = smoothstep(0.50, 0.68, slope + smoothstep(0.08, 0.24, height) * 0.25);
+    float snow = smoothstep(0.20, 0.25, height) * (1.0 - smoothstep(0.55, 0.75, slope));
+    float soil = smoothstep(0.24, 0.42, slope + smoothstep(0.08, 0.20, height) * 0.25);
+    rock *= 1.0 - snow;
+    soil *= (1.0 - snow) * (1.0 - rock);
+    cover(kGrass, (1.0 - snow) * (1.0 - rock) * (1.0 - soil));
+    cover(kSoil, soil);
+    coverAllSides(kRock, rock);
+    cover(kSnow, snow);
+    color *= (1.0 + patches * 0.5) / total;
+    normal = normalize(normal);
+    roughness = clamp(roughness / total, 0.25, 1.0);
+    openness /= total;
+
+    const vec3 sunColor = vec3(3.5, 3.05, 2.45), skyColor = vec3(0.34, 0.45, 0.62);
+    float lit = max(dot(normal, toSun), 0.0);
     // Black is see-through on an additive display, so some light gets everywhere.
-    vec3 sky = skyColor * mix(0.25, 1.0, light.w);
+    vec3 sky = skyColor * mix(0.25, 1.0, light.w) * openness;
     // Sunlit ground lights up the slopes around it.
     vec3 bounce = sunColor * 0.12 * color * (1.0 - light.w);
-    outColor = vec4(toneMap(color * (sun + sky + bounce)) * inVisibility, inVisibility);  // premultiplied alpha
+    vec3 result = color * (sunColor * lit * light.z + sky + bounce);
+    result += sunColor * light.z * lit * specular(normal, normalize(inToEye), lit);
+    outColor = vec4(toneMap(result) * inVisibility, inVisibility);  // premultiplied alpha
 }

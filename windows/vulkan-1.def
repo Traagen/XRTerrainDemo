@@ -70,6 +70,8 @@ EXPORTS
     vkGetImageMemoryRequirements
     vkGetInstanceProcAddr
     vkGetPhysicalDeviceMemoryProperties
+    vkGetPhysicalDeviceFeatures
+    vkGetPhysicalDeviceFormatProperties
     vkGetPhysicalDeviceProperties
     vkGetPhysicalDeviceQueueFamilyProperties
     vkGetPhysicalDeviceSurfaceCapabilitiesKHR
