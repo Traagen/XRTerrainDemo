@@ -1,0 +1,399 @@
+#include "App.h"
+#include "XrMath.h"
+#include <algorithm>
+#include <cstring>
+#include <ctime>
+
+namespace {
+constexpr auto kViewType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+constexpr VkSampleCountFlagBits kSamples = VK_SAMPLE_COUNT_4_BIT;
+constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
+
+// Until it can be placed on a real surface, the terrain floats ahead of and below the
+// position the wearer's head was in at launch.
+constexpr float kTerrainWidth = 1.0f, kTerrainDepth = 0.75f;
+constexpr XrVector3f kTerrainCentre{0.0f, -0.45f, -1.2f};
+
+// Terrain space (z up, origin at a corner) to world space (y up, centred on kTerrainCentre).
+Mat4 terrainToWorld() {
+    Mat4 m;
+    m.m[0] = 1; m.m[1] = 0; m.m[2] = 0;
+    m.m[4] = 0; m.m[5] = 0; m.m[6] = -1;
+    m.m[8] = 0; m.m[9] = 1; m.m[10] = 0;
+    m.m[12] = kTerrainCentre.x - kTerrainWidth / 2;
+    m.m[13] = kTerrainCentre.y;
+    m.m[14] = kTerrainCentre.z + kTerrainDepth / 2;
+    return m;
+}
+
+double now() {
+    timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec + t.tv_nsec * 1e-9;
+}
+}
+
+App::App(android_app* app) : m_app(app) {
+    createInstance();
+    m_vk = std::make_unique<VulkanContext>(m_instance, m_system);
+    createSession();
+    createSwapchain();
+    createRenderPass();
+    createFramebuffers();
+
+    std::array<VkCommandBuffer, kFramesInFlight> commands;
+    VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    alloc.commandPool = m_vk->commandPool;
+    alloc.commandBufferCount = kFramesInFlight;
+    VK_CHECK(vkAllocateCommandBuffers(m_vk->device, &alloc, commands.data()));
+    VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    fence.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+    for (uint32_t i = 0; i < kFramesInFlight; ++i) {
+        m_frames[i].cmd = commands[i];
+        VK_CHECK(vkCreateFence(m_vk->device, &fence, nullptr, &m_frames[i].fence));
+    }
+
+    m_terrain = std::make_unique<Terrain>(kTerrainWidth, kTerrainDepth);
+    m_renderer = std::make_unique<TerrainRenderer>(*m_vk, app->activity->assetManager, m_renderPass, kSamples, *m_terrain);
+    LOGI("Ready");
+}
+
+App::~App() {
+    vkDeviceWaitIdle(m_vk->device);
+    m_renderer.reset();
+    for (auto& f : m_frames) vkDestroyFence(m_vk->device, f.fence, nullptr);
+    for (auto f : m_framebuffers) vkDestroyFramebuffer(m_vk->device, f, nullptr);
+    for (auto v : m_swapchainViews) vkDestroyImageView(m_vk->device, v, nullptr);
+    m_vk->destroy(m_msaaColor);
+    m_vk->destroy(m_msaaDepth);
+    vkDestroyRenderPass(m_vk->device, m_renderPass, nullptr);
+    xrDestroySwapchain(m_swapchain);
+    xrDestroySpace(m_space);
+    xrDestroySession(m_session);
+    m_vk.reset();
+    xrDestroyInstance(m_instance);
+    LOGI("Shut down");
+}
+
+void App::createInstance() {
+    PFN_xrInitializeLoaderKHR initializeLoader = nullptr;
+    XR_CHECK(xrGetInstanceProcAddr(XR_NULL_HANDLE, "xrInitializeLoaderKHR", reinterpret_cast<PFN_xrVoidFunction*>(&initializeLoader)));
+    XrLoaderInitInfoAndroidKHR loaderInfo{XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR};
+    loaderInfo.applicationVM = m_app->activity->vm;
+    loaderInfo.applicationContext = m_app->activity->clazz;
+    XR_CHECK(initializeLoader(reinterpret_cast<XrLoaderInitInfoBaseHeaderKHR*>(&loaderInfo)));
+
+    const char* extensions[] = {XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME};
+    XrInstanceCreateInfoAndroidKHR androidInfo{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
+    androidInfo.applicationVM = m_app->activity->vm;
+    androidInfo.applicationActivity = m_app->activity->clazz;
+    XrInstanceCreateInfo info{XR_TYPE_INSTANCE_CREATE_INFO, &androidInfo};
+    strcpy(info.applicationInfo.applicationName, "XRTerrainDemo");
+    info.applicationInfo.applicationVersion = 1;
+    info.applicationInfo.apiVersion = XR_API_VERSION_1_1;
+    info.enabledExtensionCount = std::size(extensions);
+    info.enabledExtensionNames = extensions;
+    XR_CHECK(xrCreateInstance(&info, &m_instance));
+
+    XrSystemGetInfo systemInfo{XR_TYPE_SYSTEM_GET_INFO};
+    systemInfo.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
+    XR_CHECK(xrGetSystem(m_instance, &systemInfo, &m_system));
+
+    // Prefer additive, which is how see-through glasses such as the Aura (and the HoloLens)
+    // work. Video passthrough headsets offer alpha blending instead.
+    uint32_t count = 0;
+    XR_CHECK(xrEnumerateEnvironmentBlendModes(m_instance, m_system, kViewType, 0, &count, nullptr));
+    std::vector<XrEnvironmentBlendMode> modes(count);
+    XR_CHECK(xrEnumerateEnvironmentBlendModes(m_instance, m_system, kViewType, count, &count, modes.data()));
+    m_blendMode = modes.at(0);
+    for (auto wanted : {XR_ENVIRONMENT_BLEND_MODE_ADDITIVE, XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND})
+        if (std::find(modes.begin(), modes.end(), wanted) != modes.end()) { m_blendMode = wanted; break; }
+}
+
+void App::createSession() {
+    XrGraphicsBindingVulkan2KHR binding{XR_TYPE_GRAPHICS_BINDING_VULKAN2_KHR};
+    binding.instance = m_vk->instance;
+    binding.physicalDevice = m_vk->physicalDevice;
+    binding.device = m_vk->device;
+    binding.queueFamilyIndex = m_vk->queueFamily;
+    binding.queueIndex = 0;
+    XrSessionCreateInfo info{XR_TYPE_SESSION_CREATE_INFO, &binding};
+    info.systemId = m_system;
+    XR_CHECK(xrCreateSession(m_instance, &info, &m_session));
+
+    XrReferenceSpaceCreateInfo space{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
+    space.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
+    space.poseInReferenceSpace.orientation.w = 1;
+    XR_CHECK(xrCreateReferenceSpace(m_session, &space, &m_space));
+}
+
+void App::createSwapchain() {
+    std::array<XrViewConfigurationView, 2> views;
+    views.fill({XR_TYPE_VIEW_CONFIGURATION_VIEW});
+    uint32_t count = 0;
+    XR_CHECK(xrEnumerateViewConfigurationViews(m_instance, m_system, kViewType, 2, &count, views.data()));
+    m_extent = {views[0].recommendedImageRectWidth, views[0].recommendedImageRectHeight};
+
+    XR_CHECK(xrEnumerateSwapchainFormats(m_session, 0, &count, nullptr));
+    std::vector<int64_t> formats(count);
+    XR_CHECK(xrEnumerateSwapchainFormats(m_session, count, &count, formats.data()));
+    for (auto wanted : {VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_B8G8R8A8_SRGB})
+        if (std::find(formats.begin(), formats.end(), wanted) != formats.end()) { m_colorFormat = wanted; break; }
+    if (m_colorFormat == VK_FORMAT_UNDEFINED) FATAL("No sRGB swapchain format");
+
+    XrSwapchainCreateInfo info{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+    info.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
+    info.format = m_colorFormat;
+    info.sampleCount = 1;
+    info.width = m_extent.width;
+    info.height = m_extent.height;
+    info.faceCount = 1;
+    info.arraySize = 2;  // one layer per eye
+    info.mipCount = 1;
+    XR_CHECK(xrCreateSwapchain(m_session, &info, &m_swapchain));
+    LOGI("Swapchain %ux%u, format %d, blend mode %d", m_extent.width, m_extent.height, m_colorFormat, m_blendMode);
+}
+
+void App::createRenderPass() {
+    VkAttachmentDescription attachments[3]{};
+    attachments[0].format = m_colorFormat;  // multisampled colour, kept in tile memory
+    attachments[0].samples = kSamples;
+    attachments[0].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    attachments[0].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    attachments[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    attachments[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    attachments[0].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    attachments[1] = attachments[0];
+    attachments[1].format = kDepthFormat;
+    attachments[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    attachments[2] = attachments[0];  // swapchain image the colour resolves into
+    attachments[2].samples = VK_SAMPLE_COUNT_1_BIT;
+    attachments[2].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    attachments[2].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+
+    const VkAttachmentReference color{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    const VkAttachmentReference depth{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+    const VkAttachmentReference resolve{2, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription subpass{};
+    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    subpass.colorAttachmentCount = 1;
+    subpass.pColorAttachments = &color;
+    subpass.pResolveAttachments = &resolve;
+    subpass.pDepthStencilAttachment = &depth;
+
+    // Frames in flight share the multisampled images, so each waits for the last to finish with them.
+    VkSubpassDependency dependency{};
+    dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
+    dependency.srcStageMask = dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+    dependency.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    dependency.dstAccessMask = dependency.srcAccessMask | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+
+    const uint32_t bothEyes = 0b11;
+    VkRenderPassMultiviewCreateInfo multiview{VK_STRUCTURE_TYPE_RENDER_PASS_MULTIVIEW_CREATE_INFO};
+    multiview.subpassCount = 1;
+    multiview.pViewMasks = &bothEyes;
+    multiview.correlationMaskCount = 1;
+    multiview.pCorrelationMasks = &bothEyes;
+    VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, &multiview};
+    info.attachmentCount = 3;
+    info.pAttachments = attachments;
+    info.subpassCount = 1;
+    info.pSubpasses = &subpass;
+    info.dependencyCount = 1;
+    info.pDependencies = &dependency;
+    VK_CHECK(vkCreateRenderPass(m_vk->device, &info, nullptr, &m_renderPass));
+}
+
+void App::createFramebuffers() {
+    ImageDesc desc{m_colorFormat, m_extent.width, m_extent.height};
+    desc.layers = 2;
+    desc.samples = kSamples;
+    desc.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+    desc.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+    m_msaaColor = m_vk->createImage(desc);
+    desc.format = kDepthFormat;
+    desc.aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+    desc.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+    m_msaaDepth = m_vk->createImage(desc);
+
+    uint32_t count = 0;
+    XR_CHECK(xrEnumerateSwapchainImages(m_swapchain, 0, &count, nullptr));
+    std::vector<XrSwapchainImageVulkan2KHR> images(count, {XR_TYPE_SWAPCHAIN_IMAGE_VULKAN2_KHR});
+    XR_CHECK(xrEnumerateSwapchainImages(m_swapchain, count, &count, reinterpret_cast<XrSwapchainImageBaseHeader*>(images.data())));
+    for (const auto& image : images) {
+        VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        view.image = image.image;
+        view.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+        view.format = m_colorFormat;
+        view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 2};
+        VK_CHECK(vkCreateImageView(m_vk->device, &view, nullptr, &m_swapchainViews.emplace_back()));
+
+        const VkImageView attachments[] = {m_msaaColor.view, m_msaaDepth.view, m_swapchainViews.back()};
+        VkFramebufferCreateInfo info{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+        info.renderPass = m_renderPass;
+        info.attachmentCount = 3;
+        info.pAttachments = attachments;
+        info.width = m_extent.width;
+        info.height = m_extent.height;
+        info.layers = 1;  // multiview selects the array layer
+        VK_CHECK(vkCreateFramebuffer(m_vk->device, &info, nullptr, &m_framebuffers.emplace_back()));
+    }
+}
+
+void App::run() {
+    while (!m_app->destroyRequested) {
+        // Don't block while the session runs, since xrWaitFrame paces the loop.
+        int timeout = m_running ? 0 : 20;
+        android_poll_source* source = nullptr;
+        while (ALooper_pollOnce(timeout, nullptr, nullptr, reinterpret_cast<void**>(&source)) >= 0) {
+            if (source) source->process(m_app, source);
+            if (m_app->destroyRequested) return;
+            source = nullptr;
+            timeout = 0;
+        }
+        if (m_finished) continue;  // waiting for Android to destroy the activity
+        pollXrEvents();
+        if (m_running) renderFrame();
+    }
+}
+
+void App::pollXrEvents() {
+    XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
+    while (xrPollEvent(m_instance, &event) == XR_SUCCESS) {
+        if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED)
+            onSessionState(reinterpret_cast<XrEventDataSessionStateChanged&>(event).state);
+        else if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING)
+            onSessionState(XR_SESSION_STATE_LOSS_PENDING);
+        event = {XR_TYPE_EVENT_DATA_BUFFER};
+    }
+}
+
+void App::onSessionState(XrSessionState state) {
+    LOGI("Session state %d", state);
+    switch (state) {
+    case XR_SESSION_STATE_READY: {
+        XrSessionBeginInfo info{XR_TYPE_SESSION_BEGIN_INFO};
+        info.primaryViewConfigurationType = kViewType;
+        XR_CHECK(xrBeginSession(m_session, &info));
+        m_running = true;
+        m_lastLogTime = now();
+        m_framesSinceLog = 0;
+        break;
+    }
+    case XR_SESSION_STATE_STOPPING:
+        m_running = false;
+        XR_CHECK(xrEndSession(m_session));
+        break;
+    case XR_SESSION_STATE_EXITING:
+    case XR_SESSION_STATE_LOSS_PENDING:
+        m_running = false;
+        m_finished = true;
+        ANativeActivity_finish(m_app->activity);
+        break;
+    default:
+        break;
+    }
+}
+
+void App::renderFrame() {
+    XrFrameState state{XR_TYPE_FRAME_STATE};
+    XR_CHECK(xrWaitFrame(m_session, nullptr, &state));
+    XR_CHECK(xrBeginFrame(m_session, nullptr));
+
+    std::array<XrCompositionLayerProjectionView, 2> views;
+    XrCompositionLayerProjection projectionLayer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+    projectionLayer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+    projectionLayer.space = m_space;
+    projectionLayer.viewCount = 2;
+    projectionLayer.views = views.data();
+    const auto* layer = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projectionLayer);
+    const bool rendered = state.shouldRender && renderViews(state.predictedDisplayTime, views);
+
+    XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
+    end.displayTime = state.predictedDisplayTime;
+    end.environmentBlendMode = m_blendMode;
+    end.layerCount = rendered ? 1 : 0;
+    end.layers = rendered ? &layer : nullptr;
+    XR_CHECK(xrEndFrame(m_session, &end));
+    if (rendered) logFrameRate();
+}
+
+bool App::renderViews(XrTime displayTime, std::array<XrCompositionLayerProjectionView, 2>& layerViews) {
+    XrViewLocateInfo locate{XR_TYPE_VIEW_LOCATE_INFO};
+    locate.viewConfigurationType = kViewType;
+    locate.displayTime = displayTime;
+    locate.space = m_space;
+    XrViewState viewState{XR_TYPE_VIEW_STATE};
+    std::array<XrView, 2> views;
+    views.fill({XR_TYPE_VIEW});
+    uint32_t count = 0;
+    XR_CHECK(xrLocateViews(m_session, &locate, &viewState, 2, &count, views.data()));
+    const XrViewStateFlags valid = XR_VIEW_STATE_POSITION_VALID_BIT | XR_VIEW_STATE_ORIENTATION_VALID_BIT;
+    if ((viewState.viewStateFlags & valid) != valid) return false;  // can't lock anything to the world yet
+
+    uint32_t imageIndex = 0;
+    XR_CHECK(xrAcquireSwapchainImage(m_swapchain, nullptr, &imageIndex));
+    XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+    wait.timeout = XR_INFINITE_DURATION;
+    XR_CHECK(xrWaitSwapchainImage(m_swapchain, &wait));
+
+    const Frame& frame = m_frames[m_frameIndex];
+    VK_CHECK(vkWaitForFences(m_vk->device, 1, &frame.fence, VK_TRUE, UINT64_MAX));
+    VK_CHECK(vkResetFences(m_vk->device, 1, &frame.fence));
+    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    VK_CHECK(vkBeginCommandBuffer(frame.cmd, &begin));
+
+    if (m_growing) {
+        m_growing = m_terrain->update();
+        if (m_growing) m_renderer->upload(frame.cmd, m_frameIndex, *m_terrain);
+        else LOGI("Terrain finished, highest point %.3f m", m_terrain->maxHeight());
+    }
+
+    const Mat4 model = terrainToWorld();
+    std::array<Mat4, 2> matrices;
+    for (uint32_t eye = 0; eye < 2; ++eye) {
+        matrices[eye] = projection(views[eye].fov, 0.05f, 50.0f) * rigidInverse(fromPose(views[eye].pose)) * model;
+        layerViews[eye] = {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
+        layerViews[eye].pose = views[eye].pose;
+        layerViews[eye].fov = views[eye].fov;
+        layerViews[eye].subImage.swapchain = m_swapchain;
+        layerViews[eye].subImage.imageRect.extent = {int32_t(m_extent.width), int32_t(m_extent.height)};
+        layerViews[eye].subImage.imageArrayIndex = eye;
+    }
+
+    VkClearValue clear[2]{};  // transparent black: shows the real world
+    clear[1].depthStencil.depth = 1.0f;
+    VkRenderPassBeginInfo pass{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+    pass.renderPass = m_renderPass;
+    pass.framebuffer = m_framebuffers[imageIndex];
+    pass.renderArea.extent = m_extent;
+    pass.clearValueCount = 2;
+    pass.pClearValues = clear;
+    vkCmdBeginRenderPass(frame.cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
+    const VkViewport viewport{0, 0, float(m_extent.width), float(m_extent.height), 0, 1};
+    const VkRect2D scissor{{0, 0}, m_extent};
+    vkCmdSetViewport(frame.cmd, 0, 1, &viewport);
+    vkCmdSetScissor(frame.cmd, 0, 1, &scissor);
+    m_renderer->draw(frame.cmd, matrices);
+    vkCmdEndRenderPass(frame.cmd);
+    VK_CHECK(vkEndCommandBuffer(frame.cmd));
+
+    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    submit.commandBufferCount = 1;
+    submit.pCommandBuffers = &frame.cmd;
+    VK_CHECK(vkQueueSubmit(m_vk->queue, 1, &submit, frame.fence));
+    XR_CHECK(xrReleaseSwapchainImage(m_swapchain, nullptr));
+    m_frameIndex = (m_frameIndex + 1) % kFramesInFlight;
+    return true;
+}
+
+void App::logFrameRate() {
+    ++m_framesSinceLog;
+    const double t = now();
+    if (t - m_lastLogTime < 5) return;
+    LOGI("%.1f fps", m_framesSinceLog / (t - m_lastLogTime));
+    m_framesSinceLog = 0;
+    m_lastLogTime = t;
+}

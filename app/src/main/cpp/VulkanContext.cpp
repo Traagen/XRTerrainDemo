@@ -1,0 +1,206 @@
+#include "VulkanContext.h"
+#include <cstring>
+#include <vector>
+
+namespace {
+template <typename F>
+F xrFunction(XrInstance xr, const char* name) {
+    F f = nullptr;
+    XR_CHECK(xrGetInstanceProcAddr(xr, name, reinterpret_cast<PFN_xrVoidFunction*>(&f)));
+    return f;
+}
+
+#ifndef NDEBUG
+constexpr const char* kValidationLayer = "VK_LAYER_KHRONOS_validation";
+
+bool validationLayerAvailable() {
+    uint32_t count = 0;
+    vkEnumerateInstanceLayerProperties(&count, nullptr);
+    std::vector<VkLayerProperties> layers(count);
+    vkEnumerateInstanceLayerProperties(&count, layers.data());
+    for (const auto& layer : layers)
+        if (!strcmp(layer.layerName, kValidationLayer)) return true;
+    return false;
+}
+
+VkBool32 VKAPI_PTR onValidationMessage(VkDebugUtilsMessageSeverityFlagBitsEXT, VkDebugUtilsMessageTypeFlagsEXT,
+                                       const VkDebugUtilsMessengerCallbackDataEXT* data, void*) {
+    LOGE("VALIDATION: %s", data->pMessage);
+    return VK_FALSE;
+}
+#endif
+}
+
+VulkanContext::VulkanContext(XrInstance xr, XrSystemId system) {
+    // OpenXR requires this call before the graphics device is created.
+    XrGraphicsRequirementsVulkan2KHR requirements{XR_TYPE_GRAPHICS_REQUIREMENTS_VULKAN2_KHR};
+    XR_CHECK(xrFunction<PFN_xrGetVulkanGraphicsRequirements2KHR>(xr, "xrGetVulkanGraphicsRequirements2KHR")(xr, system, &requirements));
+
+    VkApplicationInfo appInfo{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+    appInfo.pApplicationName = "XRTerrainDemo";
+    appInfo.apiVersion = VK_API_VERSION_1_1;
+    VkInstanceCreateInfo instanceInfo{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+    instanceInfo.pApplicationInfo = &appInfo;
+#ifndef NDEBUG
+    const char* debugExtension = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
+    const bool validate = validationLayerAvailable();
+    if (validate) {
+        instanceInfo.enabledLayerCount = 1;
+        instanceInfo.ppEnabledLayerNames = &kValidationLayer;
+        instanceInfo.enabledExtensionCount = 1;
+        instanceInfo.ppEnabledExtensionNames = &debugExtension;
+    }
+    LOGI("Vulkan validation %s", validate ? "on" : "off (layer not packaged)");
+#endif
+    XrVulkanInstanceCreateInfoKHR xrInstanceInfo{XR_TYPE_VULKAN_INSTANCE_CREATE_INFO_KHR};
+    xrInstanceInfo.systemId = system;
+    xrInstanceInfo.pfnGetInstanceProcAddr = vkGetInstanceProcAddr;
+    xrInstanceInfo.vulkanCreateInfo = &instanceInfo;
+    VkResult vkResult = VK_SUCCESS;
+    XR_CHECK(xrFunction<PFN_xrCreateVulkanInstanceKHR>(xr, "xrCreateVulkanInstanceKHR")(xr, &xrInstanceInfo, &instance, &vkResult));
+    VK_CHECK(vkResult);
+
+#ifndef NDEBUG
+    if (validate) {
+        VkDebugUtilsMessengerCreateInfoEXT messengerInfo{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
+        messengerInfo.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+        messengerInfo.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT;
+        messengerInfo.pfnUserCallback = onValidationMessage;
+        auto create = reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(vkGetInstanceProcAddr(instance, "vkCreateDebugUtilsMessengerEXT"));
+        if (create) VK_CHECK(create(instance, &messengerInfo, nullptr, &m_messenger));
+    }
+#endif
+
+    XrVulkanGraphicsDeviceGetInfoKHR deviceGetInfo{XR_TYPE_VULKAN_GRAPHICS_DEVICE_GET_INFO_KHR};
+    deviceGetInfo.systemId = system;
+    deviceGetInfo.vulkanInstance = instance;
+    XR_CHECK(xrFunction<PFN_xrGetVulkanGraphicsDevice2KHR>(xr, "xrGetVulkanGraphicsDevice2KHR")(xr, &deviceGetInfo, &physicalDevice));
+
+    uint32_t familyCount = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &familyCount, nullptr);
+    std::vector<VkQueueFamilyProperties> families(familyCount);
+    vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &familyCount, families.data());
+    while (queueFamily < familyCount && !(families[queueFamily].queueFlags & VK_QUEUE_GRAPHICS_BIT)) ++queueFamily;
+    if (queueFamily == familyCount) FATAL("No graphics queue");
+
+    const float priority = 1.0f;
+    VkDeviceQueueCreateInfo queueInfo{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+    queueInfo.queueFamilyIndex = queueFamily;
+    queueInfo.queueCount = 1;
+    queueInfo.pQueuePriorities = &priority;
+    VkPhysicalDeviceMultiviewFeatures multiview{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES};
+    multiview.multiview = VK_TRUE;
+    VkPhysicalDeviceFeatures features{};
+    features.samplerAnisotropy = VK_TRUE;
+    VkDeviceCreateInfo deviceInfo{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &multiview};
+    deviceInfo.queueCreateInfoCount = 1;
+    deviceInfo.pQueueCreateInfos = &queueInfo;
+    deviceInfo.pEnabledFeatures = &features;
+    XrVulkanDeviceCreateInfoKHR xrDeviceInfo{XR_TYPE_VULKAN_DEVICE_CREATE_INFO_KHR};
+    xrDeviceInfo.systemId = system;
+    xrDeviceInfo.pfnGetInstanceProcAddr = vkGetInstanceProcAddr;
+    xrDeviceInfo.vulkanPhysicalDevice = physicalDevice;
+    xrDeviceInfo.vulkanCreateInfo = &deviceInfo;
+    XR_CHECK(xrFunction<PFN_xrCreateVulkanDeviceKHR>(xr, "xrCreateVulkanDeviceKHR")(xr, &xrDeviceInfo, &device, &vkResult));
+    VK_CHECK(vkResult);
+    vkGetDeviceQueue(device, queueFamily, 0, &queue);
+
+    VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+    poolInfo.queueFamilyIndex = queueFamily;
+    VK_CHECK(vkCreateCommandPool(device, &poolInfo, nullptr, &commandPool));
+}
+
+VulkanContext::~VulkanContext() {
+    vkDestroyCommandPool(device, commandPool, nullptr);
+    vkDestroyDevice(device, nullptr);
+    if (m_messenger) {
+        auto destroy = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(vkGetInstanceProcAddr(instance, "vkDestroyDebugUtilsMessengerEXT"));
+        destroy(instance, m_messenger, nullptr);
+    }
+    vkDestroyInstance(instance, nullptr);
+}
+
+uint32_t VulkanContext::memoryType(uint32_t allowed, VkMemoryPropertyFlags flags) const {
+    VkPhysicalDeviceMemoryProperties properties;
+    vkGetPhysicalDeviceMemoryProperties(physicalDevice, &properties);
+    for (uint32_t i = 0; i < properties.memoryTypeCount; ++i)
+        if ((allowed & (1u << i)) && (properties.memoryTypes[i].propertyFlags & flags) == flags) return i;
+    FATAL("No memory type for flags %x", flags);
+}
+
+Buffer VulkanContext::createMappedBuffer(VkDeviceSize size, VkBufferUsageFlags usage) const {
+    Buffer b;
+    VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    info.size = size;
+    info.usage = usage;
+    VK_CHECK(vkCreateBuffer(device, &info, nullptr, &b.handle));
+    VkMemoryRequirements req;
+    vkGetBufferMemoryRequirements(device, b.handle, &req);
+    VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    alloc.allocationSize = req.size;
+    alloc.memoryTypeIndex = memoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    VK_CHECK(vkAllocateMemory(device, &alloc, nullptr, &b.memory));
+    VK_CHECK(vkBindBufferMemory(device, b.handle, b.memory, 0));
+    VK_CHECK(vkMapMemory(device, b.memory, 0, VK_WHOLE_SIZE, 0, &b.mapped));
+    return b;
+}
+
+Image VulkanContext::createImage(const ImageDesc& d) const {
+    Image image;
+    VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    info.imageType = VK_IMAGE_TYPE_2D;
+    info.format = d.format;
+    info.extent = {d.width, d.height, 1};
+    info.mipLevels = d.mips;
+    info.arrayLayers = d.layers;
+    info.samples = d.samples;
+    info.usage = d.usage;
+    VK_CHECK(vkCreateImage(device, &info, nullptr, &image.handle));
+    VkMemoryRequirements req;
+    vkGetImageMemoryRequirements(device, image.handle, &req);
+    VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    alloc.allocationSize = req.size;
+    alloc.memoryTypeIndex = memoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    VK_CHECK(vkAllocateMemory(device, &alloc, nullptr, &image.memory));
+    VK_CHECK(vkBindImageMemory(device, image.handle, image.memory, 0));
+    VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    view.image = image.handle;
+    view.viewType = d.viewType;
+    view.format = d.format;
+    view.subresourceRange = {d.aspect, 0, d.mips, 0, d.layers};
+    VK_CHECK(vkCreateImageView(device, &view, nullptr, &image.view));
+    return image;
+}
+
+void VulkanContext::destroy(Buffer& b) const {
+    vkDestroyBuffer(device, b.handle, nullptr);
+    vkFreeMemory(device, b.memory, nullptr);
+    b = {};
+}
+
+void VulkanContext::destroy(Image& i) const {
+    vkDestroyImageView(device, i.view, nullptr);
+    vkDestroyImage(device, i.handle, nullptr);
+    vkFreeMemory(device, i.memory, nullptr);
+    i = {};
+}
+
+void VulkanContext::submitAndWait(const std::function<void(VkCommandBuffer)>& record) const {
+    VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    alloc.commandPool = commandPool;
+    alloc.commandBufferCount = 1;
+    VkCommandBuffer cmd;
+    VK_CHECK(vkAllocateCommandBuffers(device, &alloc, &cmd));
+    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    VK_CHECK(vkBeginCommandBuffer(cmd, &begin));
+    record(cmd);
+    VK_CHECK(vkEndCommandBuffer(cmd));
+    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    submit.commandBufferCount = 1;
+    submit.pCommandBuffers = &cmd;
+    VK_CHECK(vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
+    VK_CHECK(vkQueueWaitIdle(queue));
+    vkFreeCommandBuffers(device, commandPool, 1, &cmd);
+}

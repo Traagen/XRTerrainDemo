@@ -1,0 +1,8 @@
+.gradle/
+.idea/
+.cxx/
+build/
+local.properties
+*.iml
+# Vulkan validation layer binaries (optional, debug builds only)
+app/src/debug/jniLibs/

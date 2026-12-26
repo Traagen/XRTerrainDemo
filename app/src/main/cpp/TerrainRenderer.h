@@ -1,0 +1,41 @@
+#pragma once
+#include "Terrain.h"
+#include "VulkanContext.h"
+#include "XrMath.h"
+#include <android/asset_manager.h>
+#include <array>
+
+constexpr uint32_t kFramesInFlight = 2;
+
+// Draws a Terrain as a grid displaced in the vertex shader, to both eyes in one pass.
+class TerrainRenderer {
+public:
+    TerrainRenderer(const VulkanContext& vk, AAssetManager* assets, VkRenderPass renderPass,
+                    VkSampleCountFlagBits samples, const Terrain& terrain);
+    ~TerrainRenderer();
+    TerrainRenderer(const TerrainRenderer&) = delete;
+    TerrainRenderer& operator=(const TerrainRenderer&) = delete;
+
+    // Copies the heights to the GPU. Call outside a render pass, once per changed frame.
+    void upload(VkCommandBuffer cmd, uint32_t frame, const Terrain& terrain);
+    void draw(VkCommandBuffer cmd, const std::array<Mat4, 2>& modelViewProjection) const;
+
+private:
+    void createGrid(const Terrain& terrain);
+    void createHeightmap(const Terrain& terrain);
+    void loadDiffuse(AAssetManager* assets);
+    void createDescriptors();
+    void createPipeline(VkRenderPass renderPass, VkSampleCountFlagBits samples);
+
+    const VulkanContext& m_vk;
+    uint32_t m_indexCount = 0;
+    Buffer m_vertices, m_indices;
+    std::array<Buffer, kFramesInFlight> m_staging;
+    Image m_heightmap, m_diffuse;
+    VkSampler m_heightSampler = VK_NULL_HANDLE, m_diffuseSampler = VK_NULL_HANDLE;
+    VkDescriptorSetLayout m_setLayout = VK_NULL_HANDLE;
+    VkDescriptorPool m_descriptorPool = VK_NULL_HANDLE;
+    VkDescriptorSet m_set = VK_NULL_HANDLE;
+    VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
+    VkPipeline m_pipeline = VK_NULL_HANDLE;
+};
