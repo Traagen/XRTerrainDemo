@@ -2,7 +2,7 @@
 #include "Erosion.h"
 #include "GlacialErosion.h"
 #include "RiverErosion.h"
-#include "SpectralNoise.h"
+#include <functional>
 #include <memory>
 #include <random>
 #include <vector>
@@ -10,7 +10,7 @@
 // What shapes a terrain. The defaults are the original demo's values. Height and spacing also
 // depend on the size of the terrain; see Terrain.
 struct GeneratorSettings {
-    enum class Method { Faults, Noise, Rivers };
+    enum class Method { Faults, Noise, Ridges, Rivers };
     Method method = Method::Faults;
     float height = 1;        // times the usual height for the size
     float border = 0.24f;    // width of the strip where the terrain comes down to its border, as a part of the shorter side
@@ -28,6 +28,12 @@ struct GeneratorSettings {
     float slope = 2;         // how much weaker short waves are; see SpectralNoise
     float features = 1;      // size of the largest hills, compared to the shorter side
     float valleys = 1.6f;    // above 1 widens the valleys and sharpens the peaks
+
+    // For ridged noise; see RidgedNoise
+    float ranges = 1;        // times the usual size
+    float sharpness = 0.8f, roughness = 0.5f;
+    float bend = 1;          // times the usual
+    float ridgeValleys = 1.4f;  // as above
 
     // For mountains that rise while rivers cut into them; see RiverErosion
     float uplift = 1, rivers = 1;  // times the usual
@@ -91,6 +97,9 @@ private:
     struct Vec2 { float x = 0, y = 0; };
     struct Fault { Vec2 start, end; };
 
+    static bool isNoise(const GeneratorSettings& settings) {
+        return settings.method == GeneratorSettings::Method::Noise || settings.method == GeneratorSettings::Method::Ridges;
+    }
     unsigned stepCount() const;
     unsigned rainCount() const;
     bool freezing() const { return m_settings.glaciers && !(m_glaciers && m_glaciers->finished()); }
@@ -117,8 +126,8 @@ private:
     std::vector<float> m_heights;  // with everything applied
     std::vector<float> m_uneven, m_broad, m_line;  // for shapeBorder: a pattern from about -1 to 1, broad heights, and one row or column
     std::vector<Fault> m_faults;  // complete binary tree: the children of i are 2i+1 (left) and 2i+2 (right)
-    // Made when first needed. The full noise is between these two values.
-    std::unique_ptr<SpectralNoise> m_noise;
+    // Fills a grid with noise for a progress from 0 to 1. Made when first needed. The full noise is between these two values.
+    std::function<void(float, std::vector<float>&)> m_noise;
     float m_noiseLow = 0, m_noiseHigh = 1;
     std::unique_ptr<RiverErosion> m_rivers;  // also when first needed
     // Their results are proportional to the height too. The heights from before each are kept, to start again from.

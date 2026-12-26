@@ -1,5 +1,7 @@
 #include "Terrain.h"
+#include "RidgedNoise.h"
 #include "SmoothNoise.h"
+#include "SpectralNoise.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -53,7 +55,7 @@ bool Terrain::update() {
         else erode();
         return true;
     }
-    if (m_settings.method == GeneratorSettings::Method::Noise) {
+    if (isNoise(m_settings)) {
         m_iteration = std::min(m_iteration + unsigned(m_settings.speed), stepCount());
         evaluateNoise();
         return true;
@@ -81,7 +83,8 @@ bool Terrain::update() {
 
 unsigned Terrain::stepCount() const {
     switch (m_settings.method) {
-    case GeneratorSettings::Method::Noise: return kNoiseSteps;
+    case GeneratorSettings::Method::Noise:
+    case GeneratorSettings::Method::Ridges: return kNoiseSteps;
     case GeneratorSettings::Method::Rivers: return unsigned(std::lround(m_settings.riverAge * RiverErosion::kUsualSteps));
     default: return unsigned(m_settings.steps);
     }
@@ -153,23 +156,31 @@ void Terrain::restart() {
     m_erosion.reset();
     m_rain = 0;
     m_glaciers.reset();
-    m_noise.reset();
+    m_noise = nullptr;
     m_rivers.reset();
 }
 
 void Terrain::evaluateNoise() {
     if (!m_noise) {
-        m_noise = std::make_unique<SpectralNoise>(m_columns, m_rows, m_width, m_depth, m_settings.slope, m_settings.features, m_seed);
-        m_noise->evaluate(1, m_grown);
+        if (m_settings.method == GeneratorSettings::Method::Noise) {
+            auto noise = std::make_shared<SpectralNoise>(m_columns, m_rows, m_width, m_depth, m_settings.slope, m_settings.features, m_seed);
+            m_noise = [noise](float progress, std::vector<float>& grid) { noise->evaluate(progress, grid); };
+        } else {
+            const RidgedNoise::Settings settings{m_settings.ranges, m_settings.sharpness, m_settings.roughness, m_settings.bend};
+            auto noise = std::make_shared<RidgedNoise>(m_columns, m_rows, m_width, m_depth, settings, m_seed);
+            m_noise = [noise](float progress, std::vector<float>& grid) { noise->evaluate(progress, grid); };
+        }
+        m_noise(1, m_grown);
         const auto [low, high] = std::minmax_element(m_grown.begin(), m_grown.end());
         m_noiseLow = *low;
         m_noiseHigh = *high;
     }
     const float progress = float(m_iteration) / kNoiseSteps;
-    m_noise->evaluate(progress, m_grown);
+    m_noise(progress, m_grown);
     // Rises from the ground at first, because the noise starts out flat but halfway up.
     const float peak = kUsualPeak * m_sizeScale * m_settings.height * std::min(progress * 3, 1.0f);
-    for (float& height : m_grown) height = peak * std::pow(std::clamp((height - m_noiseLow) / (m_noiseHigh - m_noiseLow), 0.0f, 1.0f), m_settings.valleys);
+    const float valleys = m_settings.method == GeneratorSettings::Method::Noise ? m_settings.valleys : m_settings.ridgeValleys;
+    for (float& height : m_grown) height = peak * std::pow(std::clamp((height - m_noiseLow) / (m_noiseHigh - m_noiseLow), 0.0f, 1.0f), valleys);
     shapeBorder();
 }
 
@@ -248,11 +259,11 @@ bool Terrain::changesGlaciers(const GeneratorSettings& settings) const {
 
 bool Terrain::appliesAtOnce(const GeneratorSettings& settings) const {
     if (!needsRestart(settings)) return !changesGlaciers(settings);
-    return settings.method == GeneratorSettings::Method::Noise && settings.method == m_settings.method;
+    return isNoise(settings) && settings.method == m_settings.method;
 }
 
 bool Terrain::finishNoise() {
-    if (m_settings.method == GeneratorSettings::Method::Noise) {
+    if (isNoise(m_settings)) {
         undoErosion();
         m_iteration = kNoiseSteps;
         evaluateNoise();
@@ -264,7 +275,8 @@ bool Terrain::apply(const GeneratorSettings& settings) {
     const bool restarts = needsRestart(settings), atOnce = appliesAtOnce(settings);
     const float scale = settings.height / m_settings.height;
     if (restarts && atOnce) {
-        if (settings.slope != m_settings.slope || settings.features != m_settings.features) m_noise.reset();
+        auto choices = [](const GeneratorSettings& s) { return std::tuple(s.slope, s.features, s.ranges, s.sharpness, s.roughness, s.bend); };
+        if (choices(settings) != choices(m_settings)) m_noise = nullptr;
         m_settings = settings;
         return finishNoise();
     }

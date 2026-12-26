@@ -16,6 +16,7 @@ This is a port of the DirectX version of [HoloLensTerrainGenDemo](https://github
 - Several terrain generators:
   - **Faults**, from the original demo, which adds up many random fault lines.
   - **Noise**, which shapes white noise with a pink noise filter through a 2D FFT.
+  - **Ridged noise**, which folds noise into sharp crests and bends them into winding mountain ranges.
   - **Uplift and rivers**, where mountains rise while rivers cut branching valleys into them.
 - Optional **ice ages**: glaciers grow, flow downhill, carve out hollows and wide valleys, pile up moraines, and melt again. Their meltwater spreads gravel over the valleys below. The ice moves by [iSOSIA](https://doi.org/10.1029/2010JF001900), a model from glacier research.
 - Erosion by simulated raindrops, which carve gullies and fill hollows.
@@ -150,6 +151,11 @@ Choose a generator from the list at the top of the **Generator** page. Each has 
 | Pink filter | Noise | Higher values weaken short waves, for smoother hills |
 | Hill size | Noise | Size of the largest hills |
 | Wide valleys | Noise | Higher values widen the valleys and sharpen the peaks |
+| Range size | Ridged noise | Distance between the mountain ranges |
+| Sharp crests | Ridged noise | Low values round off the crests |
+| Roughness | Ridged noise | How strong the smaller ridges are |
+| Bending | Ridged noise | How much the ranges wind |
+| Wide valleys | Ridged noise | As for noise |
 | Uplift | Rivers | How fast the mountains rise. Slopes that get too steep slide, which limits their height |
 | River strength | Rivers | How fast rivers cut down. Strong rivers leave lower, smoother land |
 | Valley width | Rivers | How far large rivers wear away their banks |
@@ -190,7 +196,7 @@ The model treats the terrain as a mountain range 15 km across. Real ice ages tak
 | `windows` | The Windows app, its build files and its materials (BC7) |
 | `tools/pack_materials.py` | Makes the material files from the original scans |
 
-The terrain is in `Terrain`, `SpectralNoise`, `RiverErosion`, `GlacialErosion`, `IceFlow`, `Erosion` and `TerrainLighting`, its drawing in `TerrainRenderer`, and the control panel in `Hud`.
+The terrain is in `Terrain`, `SpectralNoise`, `RidgedNoise`, `RiverErosion`, `GlacialErosion`, `IceFlow`, `Erosion` and `TerrainLighting`, its drawing in `TerrainRenderer`, and the control panel in `Hud`.
 
 You only need `tools/pack_materials.py` to change the materials. The start of the script explains how to use it.
 
