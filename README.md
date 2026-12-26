@@ -19,12 +19,13 @@ This is a port of the DirectX version of [HoloLensTerrainGenDemo](https://github
   - **Ridged noise**, which folds noise into sharp crests and bends them into winding mountain ranges.
   - **Uplift and rivers**, where mountains rise while rivers cut branching valleys into them.
   - **Sand dunes**, which the wind piles up and keeps moving while you watch.
+- Optional **volcanoes** with glowing lava flows, and **impact craters**, on top of any terrain but the dunes.
 - Optional **ice ages**: glaciers grow, flow downhill, carve out hollows and wide valleys, pile up moraines, and melt again. Their meltwater spreads gravel over the valleys below. The ice moves by [iSOSIA](https://doi.org/10.1029/2010JF001900), a model from glacier research.
 - Erosion by simulated raindrops, which carve gullies and fill hollows.
 - Photoscanned grass, soil, rock, scree, sand, snow and ice, placed by height, slope and what the erosion did.
 - Soft shadows and sky light, recalculated whenever the terrain changes.
 - Terrains from 15 cm a side up to 8 m², enough for a full-size snooker table.
-- A control panel with sliders for size, height, the generator and the glaciers.
+- A control panel with sliders for size, height, the generator, the landmarks and the glaciers.
 
 ## Windows
 
@@ -62,6 +63,7 @@ The program ends up in `windows\build\TerrainDemo.exe`. Close it before you buil
 | Page Up / Page Down | Change the height |
 | R or Space | Grow a new terrain |
 | G | Show or hide the generator settings |
+| L | Show or hide the landmark settings |
 | I | Show or hide the glacier settings |
 | P | Show the panel in the room, as on the headset |
 | Home | Reset the view |
@@ -175,6 +177,19 @@ Choose a generator from the list at the top of the **Generator** page. Each has 
 
 Settings that need the terrain to grow again take effect when you let go of the slider, such as most of those for faults, rivers and dunes. The others change it as you drag.
 
+## Landmark settings
+
+There are no volcanoes or craters at first. Add them from the **Landmarks** page of the panel. They appear one after another once the terrain has its shape, before any glaciers and rain. Dunes don't get any.
+
+| Setting | What it does |
+|---|---|
+| Volcanoes | How many there are. The first is the largest |
+| Volcano size | How wide and high they are |
+| Lava flows | How much lava runs down. It follows the ground, piles up where that is flat, and hardens as it cools |
+| Lava glow | How much of the lava still glows. At 0 it is all dark rock |
+| Craters | How many impacts there are |
+| Crater size | How large they are. The largest have a small peak in the middle |
+
 ## Glacier settings
 
 Glaciers are off at first. Turn them on from the **Glaciers** page of the panel. The ice age starts once the terrain has its shape, and usually takes a few seconds on a PC. It works with every generator except the dunes.
@@ -203,7 +218,7 @@ The model treats the terrain as a mountain range 15 km across. Real ice ages tak
 | `windows` | The Windows app, its build files and its materials (BC7) |
 | `tools/pack_materials.py` | Makes the material files from the original scans |
 
-The terrain is in `Terrain`, `SpectralNoise`, `RidgedNoise`, `RiverErosion`, `SandDunes`, `GlacialErosion`, `IceFlow`, `Erosion` and `TerrainLighting`, its drawing in `TerrainRenderer`, and the control panel in `Hud`.
+The terrain is in `Terrain`, `SpectralNoise`, `RidgedNoise`, `RiverErosion`, `SandDunes`, `Landmarks`, `GlacialErosion`, `IceFlow`, `Erosion` and `TerrainLighting`, its drawing in `TerrainRenderer`, and the control panel in `Hud`.
 
 You only need `tools/pack_materials.py` to change the materials. The start of the script explains how to use it.
 

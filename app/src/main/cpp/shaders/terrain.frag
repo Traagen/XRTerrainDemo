@@ -22,6 +22,9 @@ layout(set = 0, binding = 5) uniform sampler2D groundMap;
 // Thickness of the ice, how far it is above the snow line, how far glaciers scoured the ground, and the rock on the ice or left behind. See GlacialErosion::describe.
 layout(set = 0, binding = 6) uniform sampler2D iceMap;
 
+// Lava, its heat, volcanic ash, and stones that impacts threw out. See Landmarks::describe.
+layout(set = 0, binding = 7) uniform sampler2D landmarkMap;
+
 layout(location = 0) in vec2 inUv;
 layout(location = 1) in vec3 inPosition;  // metres
 layout(location = 2) in vec3 inToEye;
@@ -36,6 +39,7 @@ vec3 positionDx, positionDy, terrainNormal;
 // Weighted sums over the materials.
 vec3 color = vec3(0.0), normal = vec3(0.0);
 float roughness = 0.0, openness = 0.0, total = 0.0;
+vec3 glow = vec3(0.0);
 
 // Adds a scan projected along one axis. The tangents are the directions of its right and up edges.
 void project(int layer, float weight, vec3 right, vec3 up) {
@@ -128,16 +132,26 @@ void coverLand(float patches, float detail) {
     rock = max(rock, smoothstep(0.35, 0.60, slope + frozen.z * 0.12) * smoothstep(0.1, 0.4, frozen.z));
     // Moraines are heaps of stones, with soil and some grass between them where they are flat.
     float moraine = smoothstep(0.15, 0.6, frozen.w + detail * 0.4 + patches * 0.15);
+    // Volcanoes are bare too: dark ash, and lava that is darker still. Glaciers scrape them off.
+    vec4 marks = texture(landmarkMap, inUv);
+    marks.xyz *= 1.0 - smoothstep(0.1, 0.4, frozen.z);
+    float lava = smoothstep(0.25, 0.60, marks.x + detail * 0.25);
+    float ash = smoothstep(0.30, 0.60, marks.z + detail * 0.3 + patches * 0.2);
+    float ejecta = smoothstep(0.25, 0.75, marks.w + detail * 0.5 + patches * 0.15);
     float ice = smoothstep(0.10, 0.30, frozen.x + detail * 0.15);
     float firn = smoothstep(0.40, 0.60, frozen.y + patches * 0.15 + detail * 0.2);
-    snow = mix(snow, firn, ice);
+    snow = mix(snow * (1.0 - lava), firn, ice);
+    lava *= 1.0 - ice;
     float bare = ice * (1.0 - firn);
     rock *= 1.0 - ice;
     rock *= 1.0 - snow;
     rock *= 1.0 - moraine * 0.8;
+    rock *= (1.0 - ash * 0.6) * (1.0 - ejecta * 0.7);
+    rock = max(rock, lava);
     scree = max(scree, moraine * smoothstep(0.10, 0.35, slope + detail * 0.2));
+    scree = max(scree * (1.0 - ash * 0.7), ejecta * smoothstep(-0.15, 0.25, detail + (marks.w - 0.5) * 0.4) * 0.8);
     scree *= (1.0 - snow) * (1.0 - rock) * (1.0 - ice);
-    soil = max(soil, moraine * 0.75);
+    soil = max(soil, max(moraine * 0.75, max(ash, ejecta)));
     soil *= (1.0 - snow) * (1.0 - rock) * (1.0 - scree) * (1.0 - ice);
     float grass = (1.0 - snow) * (1.0 - ice) * (1.0 - rock) * (1.0 - scree) * (1.0 - soil);
     cover(kGrass, grass);
@@ -147,11 +161,17 @@ void coverLand(float patches, float detail) {
     // Gravel is greyer than soil. Rivers leave it on the plains below glaciers.
     vec3 above = color;
     cover(kSoil, soil);
-    color = above + (color - above) * mix(vec3(1.0), vec3(0.78, 0.90, 1.05), moraine);
+    color = above + (color - above) * mix(mix(vec3(1.0), vec3(0.78, 0.90, 1.05), max(moraine, ejecta)), vec3(0.36, 0.30, 0.29), ash);
     cover(kScree, scree);
+    above = color;
     coverAllSides(kRock, rock);
+    color = above + (color - above) * mix(vec3(mix(1.0, 0.55, ash)), vec3(0.22, 0.20, 0.20), lava);
     cover(kSnow, snow + bare);
     color *= (1.0 + patches * 0.5) / total;
+    // A dark crust forms on lava, and what is still hot shows through the cracks.
+    float hot = marks.y * lava;
+    float cracks = smoothstep(0.15, 0.75, hot * 1.25 - (detail + 0.35) * 0.55);
+    glow = mix(vec3(0.9, 0.06, 0.005), vec3(5.5, 1.5, 0.18), cracks * hot) * cracks + vec3(0.25, 0.02, 0.0) * hot * hot;
     // Bare ice is blue-grey, with dirt on it where it is thin. Its bumps come from the snow's.
     vec3 glacier = mix(vec3(0.20, 0.20, 0.19), vec3(0.33, 0.46, 0.54), smoothstep(0.2, 0.9, frozen.x + detail * 0.4)) * (1.0 + detail * 0.5);
     // Rock melts out of it, in dark bands along the flow.
@@ -185,5 +205,6 @@ void main() {
     vec3 bounce = sunColor * 0.12 * color * (1.0 - light.w);
     vec3 result = color * (sunColor * lit * light.z + sky + bounce);
     result += sunColor * light.z * lit * specular(normal, normalize(inToEye), lit);
+    result += glow;
     outColor = vec4(toneMap(result) * inVisibility, inVisibility);  // premultiplied alpha
 }

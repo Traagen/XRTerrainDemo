@@ -365,6 +365,7 @@ void WindowsApp::onKey(WPARAM key) {
     case VK_SPACE:
     case 'R': act(Hud::Action::Regrow); break;
     case 'G': togglePage(Hud::Page::Generator); break;
+    case 'L': togglePage(Hud::Page::Landmarks); break;
     case 'I': togglePage(Hud::Page::Glaciers); break;
     case 'P': m_hudInRoom = !m_hudInRoom; m_hud.leave(); break;
     case VK_HOME: resetView(); break;
@@ -471,7 +472,7 @@ void WindowsApp::buildOverlay() {
     const float pixel = 2 * std::tan(kHalfFov) * kHudDistance / float(m_extent.height), dpi = float(GetDpiForWindow(m_window)) / 96;
     XrPosef screen = camera;
     screen.position = transform(camera, {0, 0, -kHudDistance});
-    const char* help = "Drag: turn   Right drag: move   Wheel: zoom   Arrows: size   PgUp/PgDn: height   R: regrow   G: generator   I: glaciers   P: panel in room   Home: reset view";
+    const char* help = "Drag: turn   Right drag: move   Wheel: zoom   Arrows: size   PgUp/PgDn: height   R: regrow   G: generator   L: landmarks   I: glaciers   P: panel in room   Home: reset view";
     const float size = 13 * dpi, room = float(m_extent.width) - (kHudPixels + 3 * kHudMargin) * dpi;
     if (m_overlay->textWidth(help, size) < room)
         m_overlay->addText(screen, {(float(m_extent.width) / 2 - kHudMargin * dpi) * pixel, (kHudMargin * dpi - float(m_extent.height) / 2) * pixel}, size * pixel, 1, help, kHelp);

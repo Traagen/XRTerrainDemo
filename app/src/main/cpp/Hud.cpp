@@ -83,6 +83,15 @@ constexpr Generator kGenerators[] = {
     {Method::Dunes, "Sand dunes", kDuneSettings},
 };
 
+constexpr Setting kLandmarkSettings[] = {
+    {"Volcanoes", &GeneratorSettings::volcanoes, 0, 4, 1, "%.0f", 1},
+    {"Volcano size", &GeneratorSettings::volcanoSize, 0.4f, 1.6f, 0.1f, "%.0f%%", 100},
+    {"Lava flows", &GeneratorSettings::lava, 0, 3, 0.2f, "%.0f%%", 100},
+    {"Lava glow", &GeneratorSettings::lavaGlow, 0, 1, 0.05f, "%.0f%%", 100},
+    {"Craters", &GeneratorSettings::craters, 0, 20, 1, "%.0f", 1},
+    {"Crater size", &GeneratorSettings::craterSize, 0.4f, 2, 0.1f, "%.0f%%", 100},
+};
+
 constexpr Setting kGlacierSettings[] = {
     {"Snow line", &GeneratorSettings::snowLine, 0.2f, 0.9f, 0.05f, "%.0f%% of peak", 100},
     {"Ice age length", &GeneratorSettings::iceAge, 0.2f, 3, 0.1f, "%.0f%%", 100},
@@ -123,7 +132,7 @@ void Hud::layout(const Model& model) {
     m_choices.clear();
     m_chooser.reset();
     const bool sandy = model.settings->method == Method::Dunes;
-    if (sandy && m_page == Page::Glaciers) m_page = Page::Terrain;  // not in a desert
+    if (sandy && (m_page == Page::Glaciers || m_page == Page::Landmarks)) m_page = Page::Terrain;  // not in a desert
     // From the top down, then shifted so that the centre is at 0.
     float y = -kMargin;
     const float left = -kWidth / 2 + kMargin, right = kWidth / 2 - kMargin, inner = kInner;
@@ -147,7 +156,7 @@ void Hud::layout(const Model& model) {
     };
 
     y -= kTitle * 0.8f;
-    m_texts.push_back({{left, y}, kTitle, 0, m_page == Page::Generator ? "Generator" : m_page == Page::Glaciers ? "Glaciers" : "Terrain", kLight});
+    m_texts.push_back({{left, y}, kTitle, 0, m_page == Page::Generator ? "Generator" : m_page == Page::Landmarks ? "Landmarks" : m_page == Page::Glaciers ? "Glaciers" : "Terrain", kLight});
     if (model.terrain)
         m_texts.push_back({{right, y}, kSmallText, 1, print("%.2f \u00d7 %.2f m, %.0f cm high", model.terrain->width(), model.terrain->depth(),
                                                             model.terrain->maxHeight() * 100), kDim});
@@ -166,6 +175,15 @@ void Hud::layout(const Model& model) {
             const GeneratorSettings usual;
             for (const Setting& s : kGlacierSettings) settings->*s.value = usual.*s.value;
             settings->keepIce = usual.keepIce;
+            return Action::Changed;
+        });
+        button(right - half / 2, centre, half, "Back", [this] { m_page = Page::Terrain; return Action::None; });
+    } else if (m_page == Page::Landmarks) {
+        for (const Setting& s : kLandmarkSettings) setting(s);
+        const float centre = next();
+        button(left + half / 2, centre, half, "Defaults", [settings = model.settings] {
+            const GeneratorSettings usual;
+            for (const Setting& s : kLandmarkSettings) settings->*s.value = usual.*s.value;
             return Action::Changed;
         });
         button(right - half / 2, centre, half, "Back", [this] { m_page = Page::Terrain; return Action::None; });
@@ -207,9 +225,12 @@ void Hud::layout(const Model& model) {
             });
         if (model.canChooseSurface) button(0, next(), inner, "Choose another surface", [] { return Action::ChooseSurface; });
         const float centre = next();
-        if (sandy) button(0, centre, inner, "Generator", [this] { m_page = Page::Generator; return Action::None; });
-        else button(left + half / 2, centre, half, "Generator", [this] { m_page = Page::Generator; return Action::None; });
-        if (!sandy) button(right - half / 2, centre, half, "Glaciers", [this] { m_page = Page::Glaciers; return Action::None; });
+        const float third = (inner - 2 * kGap) / 3;
+        button(sandy ? 0 : left + third / 2, centre, sandy ? inner : third, "Generator", [this] { m_page = Page::Generator; return Action::None; });
+        if (!sandy) {
+            button(0, centre, third, "Landmarks", [this] { m_page = Page::Landmarks; return Action::None; });
+            button(right - third / 2, centre, third, "Glaciers", [this] { m_page = Page::Glaciers; return Action::None; });
+        }
     }
     m_height = -y - kGap + kMargin;
     for (Slider& s : m_sliders) s.y += m_height / 2;

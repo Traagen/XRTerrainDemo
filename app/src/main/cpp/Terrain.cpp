@@ -62,7 +62,8 @@ bool Terrain::update() {
         return true;
     }
     if (m_iteration >= stepCount()) {
-        if (freezing()) freeze();
+        if (building()) build();
+        else if (freezing()) freeze();
         else erode();
         return true;
     }
@@ -109,6 +110,30 @@ unsigned Terrain::rainCount() const {
     return unsigned(std::lround(m_settings.erosion * part * kRainPerSample * m_heights.size() / Erosion::kBatch));
 }
 
+// No size or amount of lava matters without a volcano, and so on.
+Landmarks::Settings Terrain::landmarks(const GeneratorSettings& settings) const {
+    if (settings.method == GeneratorSettings::Method::Dunes) return {};
+    const unsigned volcanoes = unsigned(settings.volcanoes), craters = unsigned(settings.craters);
+    return {volcanoes, volcanoes ? settings.volcanoSize : 0, volcanoes ? settings.lava : 0, craters, craters ? settings.craterSize : 0};
+}
+
+void Terrain::build() {
+    const float unit = kUsualPeak * m_sizeScale;
+    if (!m_landmarks) {
+        m_plain = m_grown;
+        std::vector<float> heights = m_grown;
+        for (float& height : heights) height /= unit * m_settings.height;
+        m_landmarks = std::make_unique<Landmarks>(std::move(heights), m_columns, m_rows, m_width, m_depth, unit, landmarks(m_settings), m_seed);
+    }
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < int(m_settings.speed); ++i) {
+        if (i > 0 && std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count() > kFrameBudget) break;
+        if (!m_landmarks->step()) break;
+    }
+    m_landmarks->result(m_grown, unit * m_settings.height);
+    shapeBorder();
+}
+
 void Terrain::freeze() {
     if (!m_glaciers) {
         const GlacialErosion::Settings settings{m_settings.snowLine, m_settings.iceAge, m_settings.quarrying, m_settings.abrasion, m_settings.sliding, m_settings.moraines, m_settings.outwash, m_settings.keepIce};
@@ -122,13 +147,16 @@ void Terrain::erode() {
     if (!m_erosion) {
         m_uneroded = m_heights;
         m_erosion = std::make_unique<Erosion>(m_columns, m_rows, m_width / (m_columns - 1), kUsualPeak * m_sizeScale * m_settings.height, m_seed);
+        std::vector<uint8_t> covered(m_heights.size(), 0);
         if (m_glaciers) {
             std::vector<uint32_t> ice;
             m_glaciers->describe(ice);
-            std::vector<uint8_t> covered(ice.size());
             for (size_t i = 0; i < ice.size(); ++i) covered[i] = uint8_t(ice[i] & 0xff);
-            m_erosion->protect(std::move(covered));
         }
+        // Lava is too young to have worn away.
+        if (m_landmarks)
+            for (size_t i = 0; i < covered.size(); ++i) covered[i] |= m_landmarks->lava()[i] > 0.004f;
+        m_erosion->protect(std::move(covered));
     }
     const auto start = std::chrono::steady_clock::now();
     do m_erosion->run(m_heights, m_rain++);
@@ -145,6 +173,14 @@ void Terrain::undoErosion() {
     undoRain();
     if (m_glaciers) m_heights = m_unfrozen;
     m_glaciers.reset();
+}
+
+void Terrain::undoLandmarks() {
+    undoErosion();
+    if (!m_landmarks) return;
+    m_grown = m_plain;
+    m_landmarks.reset();
+    shapeBorder();
 }
 
 void Terrain::addFaults() {
@@ -172,6 +208,7 @@ void Terrain::restart() {
     m_noise = nullptr;
     m_rivers.reset();
     m_dunes.reset();
+    m_landmarks.reset();
 }
 
 void Terrain::evaluateNoise() {
@@ -252,6 +289,12 @@ bool Terrain::needsRestart(const GeneratorSettings& settings) const {
     before.border = settings.border;
     before.glaciers = settings.glaciers;
     before.keepIce = settings.keepIce;
+    before.volcanoes = settings.volcanoes;
+    before.craters = settings.craters;
+    before.volcanoSize = settings.volcanoSize;
+    before.lava = settings.lava;
+    before.craterSize = settings.craterSize;
+    before.lavaGlow = settings.lavaGlow;
     before.snowLine = settings.snowLine;
     before.iceAge = settings.iceAge;
     before.quarrying = settings.quarrying;
@@ -274,13 +317,13 @@ bool Terrain::changesGlaciers(const GeneratorSettings& settings) const {
 }
 
 bool Terrain::appliesAtOnce(const GeneratorSettings& settings) const {
-    if (!needsRestart(settings)) return !changesGlaciers(settings);
+    if (!needsRestart(settings)) return !changesGlaciers(settings) && landmarks(settings) == landmarks(m_settings);
     return isNoise(settings) && settings.method == m_settings.method;
 }
 
 bool Terrain::finishNoise() {
     if (isNoise(m_settings)) {
-        undoErosion();
+        undoLandmarks();
         m_iteration = kNoiseSteps;
         evaluateNoise();
     }
@@ -296,14 +339,16 @@ bool Terrain::apply(const GeneratorSettings& settings) {
         m_settings = settings;
         return finishNoise();
     }
-    const bool refreezes = changesGlaciers(settings), reshapes = settings.border != m_settings.border;
+    const bool rebuilds = landmarks(settings) != landmarks(m_settings), refreezes = changesGlaciers(settings), reshapes = settings.border != m_settings.border;
     m_settings = settings;
     if (!restarts) {
         // More rain can simply follow, but it can't be taken back, nor can anything that comes before it change.
-        if (refreezes || reshapes || m_iteration < stepCount()) undoErosion();
+        if (rebuilds || m_iteration < stepCount()) undoLandmarks();
+        else if (refreezes || reshapes) undoErosion();
         else if (m_rain > rainCount()) undoRain();
         if (scale != 1) {
             for (float& h : m_grown) h *= scale;
+            for (float& h : m_plain) h *= scale;
             for (float& h : m_heights) h *= scale;
             for (float& h : m_uneroded) h *= scale;
             for (float& h : m_unfrozen) h *= scale;
@@ -327,6 +372,11 @@ void Terrain::describeGround(std::vector<uint32_t>& texels) const {
             const uint32_t water = uint32_t(m_rivers->water()[i] * 200);
             texels[i] = (texels[i] & 0xff00ffff) | std::max(water, texels[i] >> 16 & 0xff) << 16;
         }
+}
+
+void Terrain::describeLandmarks(std::vector<uint32_t>& texels) const {
+    if (m_landmarks) m_landmarks->describe(m_settings.lavaGlow, texels);
+    else texels.assign(m_heights.size(), 0);
 }
 
 void Terrain::describeIce(std::vector<uint32_t>& texels) const {

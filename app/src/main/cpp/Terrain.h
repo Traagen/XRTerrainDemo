@@ -1,6 +1,7 @@
 #pragma once
 #include "Erosion.h"
 #include "GlacialErosion.h"
+#include "Landmarks.h"
 #include "RiverErosion.h"
 #include "SandDunes.h"
 #include <functional>
@@ -49,6 +50,11 @@ struct GeneratorSettings {
     float duneAge = 1;       // times the usual
     bool keepBlowing = true; // the dunes move on when they are done
 
+    // Volcanoes and craters on top of any of these but the dunes; see Landmarks
+    float volcanoes = 0, craters = 0;  // how many
+    float volcanoSize = 1, lava = 1, craterSize = 1;  // times the usual
+    float lavaGlow = 0.6f;
+
     // For an ice age before the rain; see GlacialErosion
     bool glaciers = false;
     bool keepIce = false;    // stop when the ice is at its largest
@@ -59,7 +65,7 @@ struct GeneratorSettings {
     bool operator==(const GeneratorSettings&) const = default;
 };
 
-// Heightmap grown over many frames, by one of several generators, and then eroded
+// Heightmap grown over many frames, by one of several generators, given volcanoes and craters, if wanted, and then eroded
 // by glaciers, if wanted, and by rain. Heights and extents
 // are in metres. The faults are ported from Terrain.cpp in HoloLensTerrainGenDemo.
 class Terrain {
@@ -94,6 +100,8 @@ public:
     const std::vector<float>& heights() const { return m_heights; }
     // The marks that the erosion left on every sample; see Erosion::describe. All 0 before it.
     void describeGround(std::vector<uint32_t>& texels) const;
+    // Lava, ash and what impacts threw out; see Landmarks::describe. All 0 without them.
+    void describeLandmarks(std::vector<uint32_t>& texels) const;
     // What the glaciers did; see GlacialErosion::describe. All 0 without them.
     void describeIce(std::vector<uint32_t>& texels) const;
     float maxHeight() const;
@@ -112,12 +120,16 @@ private:
     }
     unsigned stepCount() const;
     unsigned rainCount() const;
+    Landmarks::Settings landmarks(const GeneratorSettings& settings) const;
+    bool building() const { return landmarks(m_settings) != Landmarks::Settings{} && !(m_landmarks && m_landmarks->finished()); }
     bool freezing() const { return m_settings.glaciers && !sandy() && !(m_glaciers && m_glaciers->finished()); }
-    bool growing() const { return m_iteration < stepCount() || freezing() || m_rain < rainCount() || (sandy() && m_settings.keepBlowing); }
+    bool growing() const { return m_iteration < stepCount() || building() || freezing() || m_rain < rainCount() || (sandy() && m_settings.keepBlowing); }
+    void build();
     void freeze();
     void erode();
     void undoRain();
     void undoErosion();  // the glaciers too
+    void undoLandmarks();  // and the erosion
     void restart();
     bool needsRestart(const GeneratorSettings& settings) const;
     bool changesGlaciers(const GeneratorSettings& settings) const;
@@ -132,7 +144,7 @@ private:
     float m_width, m_depth, m_sizeScale;
     unsigned m_columns, m_rows;
     GeneratorSettings m_settings;
-    std::vector<float> m_grown;    // as the generators make it, without coming down to the border
+    std::vector<float> m_grown;    // as the generators make it, with the landmarks, but without coming down to the border
     std::vector<float> m_heights;  // with everything applied
     std::vector<float> m_uneven, m_broad, m_line;  // for shapeBorder: a pattern from about -1 to 1, broad heights, and one row or column
     std::vector<Fault> m_faults;  // complete binary tree: the children of i are 2i+1 (left) and 2i+2 (right)
@@ -141,6 +153,8 @@ private:
     float m_noiseLow = 0, m_noiseHigh = 1;
     std::unique_ptr<RiverErosion> m_rivers;  // also when first needed
     std::unique_ptr<SandDunes> m_dunes;
+    std::unique_ptr<Landmarks> m_landmarks;
+    std::vector<float> m_plain;  // from before them
     // Their results are proportional to the height too. The heights from before each are kept, to start again from.
     std::unique_ptr<GlacialErosion> m_glaciers;
     std::vector<float> m_unfrozen;

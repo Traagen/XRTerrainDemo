@@ -8,7 +8,7 @@
 #include <vector>
 
 // The control panel. It knows nothing of hands or mice: something points at it with a ray, and
-// presses. One page has the usual controls, and others have the generator's and the glaciers'.
+// presses. One page has the usual controls, and others have those of each step in making a terrain.
 class Hud {
 public:
     // What the panel shows and changes. Null controls are left out.
@@ -43,7 +43,7 @@ public:
 
     float width() const { return kWidth; }
     float height() const { return m_height; }
-    enum class Page { Terrain, Generator, Glaciers };
+    enum class Page { Terrain, Generator, Landmarks, Glaciers };
     Page page() const { return m_page; }
     void show(Page page) { m_page = page; m_choosing = false; }
 
