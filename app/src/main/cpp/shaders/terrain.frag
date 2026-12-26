@@ -126,7 +126,10 @@ void main() {
     // From dry ridges to damp valley floors.
     float damp = clamp(water * 1.2 + settled * 0.5 - highland * 1.5 + patches * 0.4, 0.0, 1.0);
     color *= mix(vec3(1.28, 1.08, 1.0), vec3(0.72, 0.92, 0.75), damp);
+    // Gravel is greyer than soil. Rivers leave it on the plains below glaciers.
+    vec3 above = color;
     cover(kSoil, soil);
+    color = above + (color - above) * mix(vec3(1.0), vec3(0.78, 0.90, 1.05), moraine);
     cover(kScree, scree);
     coverAllSides(kRock, rock);
     cover(kSnow, snow + bare);

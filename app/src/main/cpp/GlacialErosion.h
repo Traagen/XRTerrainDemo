@@ -6,7 +6,8 @@
 #include <vector>
 
 // Sends a heightmap through an ice age: the snow line comes down, glaciers grow and carve the valleys, and then they
-// melt. They carry the rock along, and leave it as moraines where they end. It works in the background, because this takes seconds. IceFlow moves the ice on a coarser grid, as if the terrain were a real mountain range, 15 km across.
+// melt. They carry the rock along, and leave it as moraines where they end. Their
+// meltwater spreads gravel over the valleys further down. It works in the background, because this takes seconds. IceFlow moves the ice on a coarser grid, as if the terrain were a real mountain range, 15 km across.
 class GlacialErosion {
 public:
     struct Settings {
@@ -14,6 +15,7 @@ public:
         float length;     // times the usual ice age
         float quarrying, abrasion, sliding;  // times the usual
         float moraines;   // how much of the rock stays on the terrain, times the usual
+        float outwash;    // how much gravel the meltwater brings, times the usual
         bool keepIce;     // stops at the coldest time
     };
 
@@ -41,8 +43,12 @@ private:
     static std::vector<Blend> blends(unsigned fine, int coarse);
     void refine(const std::vector<float>& coarse, std::vector<float>& fine, float (Blend::*weights)[4]);
     float snowLine() const;
+    // Moves part of a layer from every cell to its lowest neighbour, where the surface is steeper than it holds. All
+    // cells move at the same time. The amount depends on the cell and on how much too high it is.
+    template <class Surface, class Amount> void slide(std::vector<float>& layer, float holds, Surface surface, Amount amount);
     void weather(float years);
     void deposit(float years);
+    void runMeltwater();
     bool step();  // of up to a few months. Returns false once the ice age is over
     void describeResult();
 
@@ -56,7 +62,12 @@ private:
     bool m_over = false;
     std::vector<float> m_before, m_balance, m_moved;  // coarse, like the next line
     std::vector<float> m_debris, m_till;  // metres of loose rock: carried by the ice, and on the ground as part of the bed
-    float m_kept;                         // part of the rock that isn't washed away
+    float m_kept, m_gravelly;  // part of the rock that stays in the ice, and part of the rest that is coarse enough to settle again
+    // For the meltwater: gravel and water since it last ran, the lowest levels that let it flow on, and where to.
+    std::vector<float> m_gravel, m_water, m_level;
+    std::vector<float> m_plains;  // metres of the loose rock that rivers left
+    std::vector<int> m_next, m_order;
+    float m_lastRun = 0;
     std::vector<Blend> m_acrossX, m_acrossY;
     std::vector<float> m_ground, m_detail, m_worn, m_ice, m_load, m_loose, m_partly;  // fine, and in metres of the model
     std::vector<float> m_result;

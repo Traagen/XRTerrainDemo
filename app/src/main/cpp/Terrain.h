@@ -33,7 +33,7 @@ struct GeneratorSettings {
     bool keepIce = false;    // stop when the ice is at its largest
     float snowLine = 0.45f;  // as a part of the highest peak
     float iceAge = 1;        // times the usual length
-    float quarrying = 1, abrasion = 1, sliding = 1, moraines = 1;  // times the usual
+    float quarrying = 1, abrasion = 1, sliding = 1, moraines = 1, outwash = 1;  // times the usual
 
     bool operator==(const GeneratorSettings&) const = default;
 };
