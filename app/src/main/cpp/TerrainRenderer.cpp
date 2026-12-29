@@ -133,11 +133,14 @@ void TerrainRenderer::createGrid(const Terrain& t) {
     m_indexCount = 6 * (w - 1) * (h - 1);
     m_indices = m_vk.createMappedBuffer(sizeof(uint32_t) * m_indexCount, VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
     auto* out = static_cast<uint32_t*>(m_indices.mapped);
-    for (uint32_t y = 0; y + 1 < h; ++y)
-        for (uint32_t x = 0; x + 1 < w; ++x) {
-            const uint32_t i = x + y * w;
-            for (uint32_t index : {i, i + w + 1, i + w, i, i + 1, i + w + 1}) *out++ = index;
-        }
+    // In narrow strips, so that the GPU still remembers most corners from the row before.
+    constexpr uint32_t kStrip = 6;
+    for (uint32_t left = 0; left + 1 < w; left += kStrip)
+        for (uint32_t y = 0; y + 1 < h; ++y)
+            for (uint32_t x = left; x < std::min(left + kStrip, w - 1); ++x) {
+                const uint32_t i = x + y * w;
+                for (uint32_t index : {i, i + w + 1, i + w, i, i + 1, i + w + 1}) *out++ = index;
+            }
 }
 
 void TerrainRenderer::createMaps(const Terrain& t) {
