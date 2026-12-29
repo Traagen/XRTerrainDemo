@@ -1,5 +1,5 @@
 @echo off
-rem Builds the Windows version and starts it. "run.bat build" only builds.
+rem Builds the Windows version and starts it. "run.bat build" only builds, and "run.bat test" tests the terrain.
 rem Needs the Android SDK folder in ANDROID_HOME, or in G:\Android\Sdk, with the NDK and CMake that
 rem the headset app uses, and Visual Studio or its Build Tools with C++.
 setlocal
@@ -15,12 +15,18 @@ if "%VS%"=="" echo Visual Studio with C++ was not found.& goto failed
 call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul || goto failed
 
 "%TOOLS%\cmake.exe" -S "%~dp0." -B "%OUT%" -G Ninja -DCMAKE_MAKE_PROGRAM="%TOOLS%\ninja.exe" -DCMAKE_BUILD_TYPE=RelWithDebInfo -DANDROID_NDK="%NDK:\=/%" || goto failed
+if /i "%1"=="test" goto test
 "%TOOLS%\cmake.exe" --build "%OUT%" || goto failed
 if /i not "%1"=="build" start "" "%OUT%\TerrainDemo.exe"
 exit /b 0
 
+:test
+"%TOOLS%\cmake.exe" --build "%OUT%" --target TerrainTests || goto failed
+"%OUT%\TerrainTests.exe"
+exit /b
+
 :failed
 echo.
 echo The build failed.
-if /i not "%1"=="build" pause
+if "%1"=="" pause
 exit /b 1

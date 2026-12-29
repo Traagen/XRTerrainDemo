@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(TerrainDemo C CXX)
+project(TerrainDemo CXX)
 
 # Shows the terrain in a window, with the same generator, renderers and panel as the headset app.
 # Use run.bat, which finds the tools and passes ANDROID_NDK. The NDK has the shader compiler and
@@ -14,6 +14,7 @@ set(SHARED ${CMAKE_CURRENT_SOURCE_DIR}/../app/src/main/cpp)
 set(ASSETS ${CMAKE_CURRENT_SOURCE_DIR}/../app/src/main/assets)
 
 include(${SHARED}/shaders.cmake)
+include(${SHARED}/sources.cmake)
 set(GLSLC ${ANDROID_NDK}/shader-tools/windows-x86_64/glslc.exe)
 compile_shaders(terrain.vert terrain.frag overlay.vert overlay.frag)
 
@@ -28,18 +29,22 @@ add_custom_command(OUTPUT ${VULKAN_LIB}
 add_custom_target(vulkan_lib DEPENDS ${VULKAN_LIB})
 
 add_executable(TerrainDemo WIN32
-    main.cpp WindowsApp.cpp ${SPV_FILES}
-    ${SHARED}/Erosion.cpp ${SHARED}/GlacialErosion.cpp ${SHARED}/Hud.cpp ${SHARED}/IceFlow.cpp ${SHARED}/Landmarks.cpp ${SHARED}/OverlayRenderer.cpp ${SHARED}/RidgeGrowth.cpp ${SHARED}/RidgedNoise.cpp ${SHARED}/RiverErosion.cpp ${SHARED}/SandDunes.cpp ${SHARED}/SmoothNoise.cpp ${SHARED}/SpectralNoise.cpp ${SHARED}/Terrain.cpp
-    ${SHARED}/TerrainLighting.cpp ${SHARED}/TerrainRenderer.cpp ${SHARED}/VulkanContext.cpp)
+    main.cpp WindowsApp.cpp ${SPV_FILES} ${SHARED_SOURCES})
 add_dependencies(TerrainDemo vulkan_lib)
 target_include_directories(TerrainDemo PRIVATE ${SHARED} ${SPV_DIR})
 target_include_directories(TerrainDemo SYSTEM PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/include)
 target_compile_definitions(TerrainDemo PRIVATE UNICODE _UNICODE VK_USE_PLATFORM_WIN32_KHR NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 target_compile_options(TerrainDemo PRIVATE /W4 /utf-8 /permissive-)
-set_source_files_properties(${SHARED}/IceFlow.cpp ${SHARED}/TerrainLighting.cpp PROPERTIES COMPILE_OPTIONS /fp:fast)  # allows vector instructions
+set_source_files_properties(${FAST_MATH_SOURCES} PROPERTIES COMPILE_OPTIONS /fp:fast)
 target_link_libraries(TerrainDemo PRIVATE ${VULKAN_LIB} user32)
 
 foreach(ASSET ${ASSETS}/Roboto-Medium.ttf ${CMAKE_CURRENT_SOURCE_DIR}/assets/material-color.txar ${CMAKE_CURRENT_SOURCE_DIR}/assets/material-surface.txar)
     add_custom_command(TARGET TerrainDemo POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ASSET} $<TARGET_FILE_DIR:TerrainDemo>)
 endforeach()
+
+# "run.bat test" builds and runs this.
+add_executable(TerrainTests EXCLUDE_FROM_ALL ${CMAKE_CURRENT_SOURCE_DIR}/../tests/TerrainTests.cpp ${TERRAIN_SOURCES})
+target_include_directories(TerrainTests PRIVATE ${SHARED})
+target_compile_definitions(TerrainTests PRIVATE NOMINMAX)
+target_compile_options(TerrainTests PRIVATE /W4 /utf-8 /permissive-)

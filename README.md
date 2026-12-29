@@ -48,6 +48,7 @@ In PowerShell, from the project folder:
 $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"   # wherever your Android SDK is
 .\windows\run.bat          # builds, then starts the app
 .\windows\run.bat build    # only builds
+.\windows\run.bat test     # tests the terrain, in about a minute
 ```
 
 The program ends up in `windows\build\TerrainDemo.exe`. Close it before you build again, because Windows can't replace a program that is running.
@@ -228,9 +229,12 @@ The model treats the terrain as a mountain range 15 km across. Real ice ages tak
 | `app/src/main/cpp/shaders` | GLSL shaders, which both builds compile |
 | `app/src/main/assets` | The font, and the materials for the headset (ASTC) |
 | `windows` | The Windows app, its build files and its materials (BC7) |
+| `tests` | Checks that a terrain depends on nothing but its size, seed and settings, for every generator |
 | `tools/pack_materials.py` | Makes the material files from the original scans |
 
 The terrain is in `Terrain`, `SpectralNoise`, `RidgedNoise`, `RiverErosion`, `RidgeGrowth`, `SandDunes`, `Landmarks`, `GlacialErosion`, `IceFlow`, `Erosion` and `TerrainLighting`, its drawing in `TerrainRenderer`, and the control panel in `Hud`.
+
+New files go into `sources.cmake` if both versions use them, and otherwise into the `CMakeLists.txt` of one.
 
 You only need `tools/pack_materials.py` to change the materials. The start of the script explains how to use it.
 
