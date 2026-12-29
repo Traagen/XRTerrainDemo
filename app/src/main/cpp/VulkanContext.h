@@ -84,6 +84,6 @@ public:
     VkCommandPool commandPool = VK_NULL_HANDLE;
 
 private:
-    uint32_t memoryType(uint32_t allowed, VkMemoryPropertyFlags flags) const;
+    uint32_t memoryType(uint32_t allowed, VkMemoryPropertyFlags flags, VkMemoryPropertyFlags preferred = 0) const;
     VkDebugUtilsMessengerEXT m_messenger = VK_NULL_HANDLE;
 };

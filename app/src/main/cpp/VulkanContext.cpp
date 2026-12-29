@@ -104,11 +104,12 @@ VulkanContext::~VulkanContext() {
     vkDestroyInstance(instance, nullptr);
 }
 
-uint32_t VulkanContext::memoryType(uint32_t allowed, VkMemoryPropertyFlags flags) const {
+uint32_t VulkanContext::memoryType(uint32_t allowed, VkMemoryPropertyFlags flags, VkMemoryPropertyFlags preferred) const {
     VkPhysicalDeviceMemoryProperties properties;
     vkGetPhysicalDeviceMemoryProperties(physicalDevice, &properties);
-    for (uint32_t i = 0; i < properties.memoryTypeCount; ++i)
-        if ((allowed & (1u << i)) && (properties.memoryTypes[i].propertyFlags & flags) == flags) return i;
+    for (VkMemoryPropertyFlags wanted : {flags | preferred, flags})
+        for (uint32_t i = 0; i < properties.memoryTypeCount; ++i)
+            if ((allowed & (1u << i)) && (properties.memoryTypes[i].propertyFlags & wanted) == wanted) return i;
     FATAL("No memory type for flags %x", flags);
 }
 
@@ -144,7 +145,9 @@ Image VulkanContext::createImage(const ImageDesc& d) const {
     vkGetImageMemoryRequirements(device, image.handle, &req);
     VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     alloc.allocationSize = req.size;
-    alloc.memoryTypeIndex = memoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    // What never leaves a render pass may not need any memory.
+    const VkMemoryPropertyFlags preferred = d.usage & VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT ? VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT : 0;
+    alloc.memoryTypeIndex = memoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, preferred);
     VK_CHECK(vkAllocateMemory(device, &alloc, nullptr, &image.memory));
     VK_CHECK(vkBindImageMemory(device, image.handle, image.memory, 0));
     VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
