@@ -268,5 +268,9 @@ You only need `tools/pack_materials.py` to change the materials. The start of th
 - Dunes after Werner (1995), [Eolian dunes: Computer simulations and attractor interpretation](https://doi.org/10.1130/0091-7613(1995)023%3C1107:EDCSAA%3E2.3.CO;2)
 - [PocketFFT](https://github.com/mreineck/pocketfft) (BSD 3-Clause)
 - [stb_truetype](https://github.com/nothings/stb) (public domain or MIT)
-- [Roboto](https://github.com/googlefonts/roboto) font
+- [Roboto](https://github.com/googlefonts/roboto) font (Apache 2.0)
 - [OpenXR loader](https://github.com/KhronosGroup/OpenXR-SDK-Source) (Apache 2.0)
+
+## License
+
+The code is under the [MIT license](LICENSE). What comes from others keeps its own license, as listed under Credits. Those texts are in `app/src/main/cpp/third_party`, some of them inside the source files there.
