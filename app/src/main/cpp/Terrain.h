@@ -7,6 +7,7 @@
 #include "SandDunes.h"
 #include <functional>
 #include <memory>
+#include <optional>
 #include <random>
 #include <vector>
 
@@ -85,6 +86,9 @@ public:
 
     // Runs the next steps. Returns false once the terrain is finished, which dunes may never be.
     bool update();
+    // What it is busy with, and how much of that is done, from 0 to 1, if that is known. Nothing once it is finished.
+    struct Stage { const char* name; std::optional<float> done; };
+    std::optional<Stage> stage() const;
     // Whether it is made of sand, and where the wind blows to.
     bool sandy() const { return m_settings.method == GeneratorSettings::Method::Dunes; }
     float windDirection() const { return m_settings.windDirection; }

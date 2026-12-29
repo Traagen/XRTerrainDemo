@@ -129,6 +129,17 @@ unsigned Terrain::rainCount() const {
     return unsigned(std::lround(m_settings.erosion * part * kRainPerSample * m_heights.size() / Erosion::kBatch));
 }
 
+std::optional<Terrain::Stage> Terrain::stage() const {
+    if (m_iteration < stepCount()) {
+        if (m_settings.method == GeneratorSettings::Method::Colonization) return Stage{"Growing ridges", std::nullopt};
+        return Stage{sandy() ? "Growing dunes" : "Growing", float(m_iteration) / float(stepCount())};
+    }
+    if (building()) return Stage{"Adding landmarks", m_landmarks ? m_landmarks->progress() : 0};
+    if (freezing()) return Stage{"Ice age", m_glaciers ? m_glaciers->progress() : 0};
+    if (m_rain < rainCount()) return Stage{"Raining", float(m_rain) / float(rainCount())};
+    return std::nullopt;
+}
+
 // No size or amount of lava matters without a volcano, and so on.
 Landmarks::Settings Terrain::landmarks(const GeneratorSettings& settings) const {
     if (settings.method == GeneratorSettings::Method::Dunes) return {};

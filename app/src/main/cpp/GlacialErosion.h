@@ -30,6 +30,7 @@ public:
     // how often this is called.
     bool update(std::vector<float>& heights);
     bool finished() const { return m_finished; }
+    float progress() const { return m_progress; }  // from 0 to 1, as of the last change
     // What the ice did to every sample, as of the last change, as RGBA8: thickness of the ice, how far it is covered
     // in snow, how far the ground is scoured, and how much rock lies on the ice or was left on the ground.
     void describe(std::vector<uint32_t>& texels) const { texels = m_marks; }
@@ -75,13 +76,15 @@ private:
     std::vector<float> m_result;
     std::vector<uint32_t> m_resultMarks;
     bool m_isLast = false;
+    float m_resultProgress = 0;
 
-    // The job writes the result, its marks and whether it is the last only while this is false, and update reads
+    // The job writes these, from the result on, only while this is false, and update reads
     // them only while it is true.
     std::atomic<bool> m_ready = false;
     // Apart from those, only these are used outside of the job while it runs.
     std::vector<uint32_t> m_marks;
     bool m_finished = false;
+    float m_progress = 0;
     std::atomic<bool> m_stop = false;
     std::future<void> m_job;  // last, so that it ends before the rest is gone
 };

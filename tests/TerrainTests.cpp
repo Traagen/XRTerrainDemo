@@ -24,13 +24,16 @@ constexpr int kAll = 1 << 30;
 
 struct Size { float width = kWidth, depth = kDepth; };
 
-// Grows a terrain until it is finished, or for this many changes. False if it never finishes.
+// Grows a terrain until it is finished, or for this many changes. False if it never finishes, or if what it says about
+// its progress is wrong.
 bool grow(Terrain& terrain, int changes = kAll) {
     const auto end = std::chrono::steady_clock::now() + std::chrono::minutes(2);
     while (changes > 0) {
         const bool more = terrain.update();
         if (terrain.changed()) --changes;
         else std::this_thread::yield();
+        const auto stage = terrain.stage();
+        if ((stage && !more) || (stage && stage->done && !(*stage->done >= 0 && *stage->done <= 1))) return false;
         if (!more) return true;
         if (std::chrono::steady_clock::now() > end) return false;
     }
@@ -101,7 +104,7 @@ private:
     void fail(const std::string& test, const std::string& reason) { m_failures.push_back(m_name + ", " + test + ": " + reason); }
 
     void finish(const std::string& test, Terrain& terrain) {
-        if (!grow(terrain)) fail(test, "never finished");
+        if (!grow(terrain)) fail(test, "never finished, or had impossible progress");
         const std::vector<float>& heights = terrain.heights();
         if (!std::all_of(heights.begin(), heights.end(), [](float h) { return h > -1e-6f && h < 10; })) fail(test, "impossible heights");
         if (terrain.maxHeight() < 0.001f) fail(test, "flat");

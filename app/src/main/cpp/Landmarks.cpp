@@ -66,6 +66,12 @@ Landmarks::Place Landmarks::choosePlace(float radius, float margin) {
     return best;
 }
 
+float Landmarks::progress() const {
+    // Volcanoes take much longer than craters.
+    const unsigned volcano = kRaising + (m_settings.lava > 0 ? kErupting + kCooling : 0), volcanoes = std::min(m_landmark, m_settings.volcanoes);
+    return float(volcanoes * volcano + (m_landmark - volcanoes) * kImpact + m_step) / float(m_settings.volcanoes * volcano + m_settings.craters * kImpact);
+}
+
 bool Landmarks::step() {
     if (finished()) return false;
     const bool volcano = m_landmark < m_settings.volcanoes;

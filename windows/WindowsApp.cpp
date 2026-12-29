@@ -494,10 +494,20 @@ void WindowsApp::buildOverlay() {
     const float pixel = 2 * std::tan(kHalfFov) * kHudDistance / float(m_extent.height), dpi = float(GetDpiForWindow(m_window)) / 96;
     XrPosef screen = camera;
     screen.position = transform(camera, {0, 0, -kHudDistance});
-    const char* help = "Drag: turn   Right drag: move   Wheel: zoom   Arrows: size   PgUp/PgDn: height   R: regrow   G: generator   L: landmarks   I: glaciers   P: panel in room   Home: reset view";
+    // On one line if there is room beside the panel, or else on two.
+    const std::string first = "Drag: turn   Right drag: move   Wheel: zoom   Arrows: size   PgUp/PgDn: height   Home: reset view";
+    const std::string second = "R: regrow   Ctrl+Z: undo   G: generator   L: landmarks   I: glaciers   P: panel in room";
     const float size = 13 * dpi, room = float(m_extent.width) - (kHudPixels + 3 * kHudMargin) * dpi;
-    if (m_overlay->textWidth(help, size) < room)
-        m_overlay->addText(screen, {(float(m_extent.width) / 2 - kHudMargin * dpi) * pixel, (kHudMargin * dpi - float(m_extent.height) / 2) * pixel}, size * pixel, 1, help, kHelp);
+    auto write = [&](const std::string& text, float line) {
+        if (m_overlay->textWidth(text, size) > room) return;
+        m_overlay->addText(screen, {(float(m_extent.width) / 2 - kHudMargin * dpi) * pixel, (kHudMargin * dpi + line * size * 1.5f - float(m_extent.height) / 2) * pixel}, size * pixel, 1, text, kHelp);
+    };
+    if (const std::string both = first + "   " + second; m_overlay->textWidth(both, size) <= room) {
+        write(both, 0);
+    } else {
+        write(first, 1);
+        write(second, 0);
+    }
 }
 
 void WindowsApp::renderFrame() {

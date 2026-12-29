@@ -93,6 +93,7 @@ private:
     std::string m_chosen;
     bool m_choosing = false;
     float m_height = 0;
+    std::optional<float> m_progress;  // of the terrain, from 0 to 1
     Page m_page = Page::Terrain;
 
     bool m_placed = false, m_following = false;

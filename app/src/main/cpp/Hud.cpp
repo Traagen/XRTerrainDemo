@@ -11,6 +11,7 @@ namespace {
 constexpr float kMargin = 0.014f, kRow = 0.046f, kGap = 0.006f, kText = 0.0165f, kSmallText = 0.0125f, kTitle = 0.02f;
 constexpr float kInner = 0.312f;  // width inside the margins
 constexpr float kCorner = 0.007f;
+constexpr float kBar = 0.0025f;  // height of the one that shows how far the terrain has grown
 constexpr float kTop = kMargin + kTitle * 0.8f + 0.012f;  // the title and the space around it
 // The handle is a bar below the panel, and easier to hit than it looks. The title works too.
 constexpr float kHandleWidth = 0.14f, kHandleHeight = 0.012f, kHandleDown = 0.024f, kHandleRoom = kInner / 2, kHandleReach = 0.055f;
@@ -178,7 +179,11 @@ void Hud::layout(const Model& model) {
 
     y -= kTitle * 0.8f;
     m_texts.push_back({{left, y}, kTitle, 0, m_page == Page::Generator ? "Generator" : m_page == Page::Landmarks ? "Landmarks" : m_page == Page::Glaciers ? "Glaciers" : "Terrain", kLight});
-    if (model.terrain)
+    const auto stage = model.terrain ? model.terrain->stage() : std::nullopt;
+    m_progress = stage ? stage->done : std::nullopt;
+    if (stage)
+        m_texts.push_back({{right, y}, kSmallText, 1, stage->name + (stage->done ? print(", %.0f%%", *stage->done * 100) : "..."), kLight});
+    else if (model.terrain)
         m_texts.push_back({{right, y}, kSmallText, 1, print("%.2f \u00d7 %.2f m, %.0f cm high", model.terrain->width(), model.terrain->depth(),
                                                             model.terrain->maxHeight() * 100), kDim});
     y -= 0.012f;
@@ -447,6 +452,11 @@ void Hud::draw(OverlayRenderer& overlay) const {
         const float baseline = s.y - kText * 0.36f;
         overlay.addText(m_pose, scaled({0.012f - kInner / 2, baseline}), kText * m_scale, 0, s.label, kLight);
         overlay.addText(m_pose, scaled({kInner / 2 - 0.012f, baseline}), kText * m_scale, 1, s.value, kLight);
+    }
+    if (m_progress) {
+        const float length = kInner * std::clamp(*m_progress, 0.0f, 1.0f), y = m_height / 2 - kTop + kGap * 0.6f;
+        overlay.addPanel(m_pose, scaled({0, y}), kInner * m_scale, kBar * m_scale, kBar / 2 * m_scale, kTrack);
+        if (length > kBar) overlay.addPanel(m_pose, scaled({(length - kInner) / 2, y}), length * m_scale, kBar * m_scale, kBar / 2 * m_scale, kHandle);
     }
     for (const Text& t : m_texts) overlay.addText(m_pose, scaled(t.origin), t.size * m_scale, t.align, t.text, t.color);
     if (!m_chooser) return;

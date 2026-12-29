@@ -163,6 +163,7 @@ bool GlacialErosion::update(std::vector<float>& heights) {
         for (size_t i = size_t(y) * m_columns + 1; i + 1 < size_t(y + 1) * m_columns; ++i) heights[i] = m_result[i] * m_scale;
     std::swap(m_marks, m_resultMarks);
     m_finished = m_isLast;
+    m_progress = m_resultProgress;
     m_ready = false;
     m_ready.notify_one();
     return true;
@@ -179,6 +180,7 @@ void GlacialErosion::work() {
         if (m_stop) return;
         describeResult();
         m_isLast = !more;
+        m_resultProgress = std::min(m_years / (kCooling + kCold * m_settings.length + (m_settings.keepIce ? 0 : kWarmingTime + kLastMelt)), 1.0f);
         m_ready = true;
         if (!more) return;
         last = Clock::now();

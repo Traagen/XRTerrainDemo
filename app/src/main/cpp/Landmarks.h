@@ -20,6 +20,7 @@ public:
     // Runs the next step. Returns false once everything is there.
     bool step();
     bool finished() const { return m_landmark >= m_settings.volcanoes + m_settings.craters; }
+    float progress() const;  // from 0 to 1
     // The heights with everything so far.
     void result(std::vector<float>& heights, float scale) const;
     // What covers every sample, as RGBA8: lava, its heat times the glow, ash, and stones that an impact threw out.
