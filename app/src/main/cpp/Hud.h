@@ -68,6 +68,7 @@ private:
         std::string label;
         std::function<Action()> press;
         bool enabled = true;
+        std::string value;  // if not empty, this goes on the right and the label on the left
     };
     // One of several things to choose from. The list opens below its row, and covers what is there.
     struct Choice { float y; std::string label; bool chosen; std::function<void()> choose; };

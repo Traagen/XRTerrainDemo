@@ -24,7 +24,7 @@ constexpr Color kButton{0.03f, 0.10f, 0.22f, 1}, kHover{0.05f, 0.24f, 0.52f, 1},
 constexpr Color kTrack{0.018f, 0.055f, 0.12f, 1}, kFill{0.04f, 0.17f, 0.38f, 1}, kFillHover{0.06f, 0.27f, 0.58f, 1};
 constexpr Color kList{0.015f, 0.05f, 0.11f, 1};
 constexpr Color kHandle{0.30f, 0.42f, 0.58f, 1};
-constexpr Color kLight{0.9f, 0.95f, 1, 1}, kDim{0.38f, 0.5f, 0.66f, 1};
+constexpr Color kLight{0.9f, 0.95f, 1, 1}, kDim{0.38f, 0.5f, 0.66f, 1}, kValue{0.55f, 0.75f, 1, 1};
 
 constexpr float kMaxSide = 5.0f, kSideStep = 0.05f;
 
@@ -253,11 +253,19 @@ void Hud::layout(const Model& model) {
                 return Action::None;
             });
         if (model.canChooseSurface) button(0, next(), inner, "Choose another surface", [] { return Action::ChooseSurface; });
-        const float centre = next();
-        button(sandy ? 0 : left + third / 2, centre, sandy ? inner : third, "Generator", [this] { m_page = Page::Generator; return Action::None; });
+        // These also tell what the terrain is made with.
+        auto open = [&](const char* label, std::string value, Page page) {
+            button(0, next(), inner, label, [this, page] { m_page = page; return Action::None; });
+            m_buttons.back().value = std::move(value);
+        };
+        const GeneratorSettings& s = *model.settings;
+        open("Generator", std::find_if(std::begin(kGenerators), std::end(kGenerators), [&](const Generator& g) { return g.method == s.method; })->name, Page::Generator);
         if (!sandy) {
-            button(0, centre, third, "Landmarks", [this] { m_page = Page::Landmarks; return Action::None; });
-            button(right - third / 2, centre, third, "Glaciers", [this] { m_page = Page::Glaciers; return Action::None; });
+            auto count = [](float number, const char* one, const char* more) { return number > 0 ? print("%.0f %s", number, number > 1 ? more : one) : std::string(); };
+            const std::string volcanoes = count(s.volcanoes, "volcano", "volcanoes"), craters = count(s.craters, "crater", "craters");
+            const std::string both = volcanoes + (volcanoes.empty() || craters.empty() ? "" : ", ") + craters;
+            open("Landmarks", both.empty() ? "None" : both, Page::Landmarks);
+            open("Glaciers", s.glaciers ? "On" : "Off", Page::Glaciers);
         }
     }
     m_height = -y - kGap + kMargin;
@@ -440,7 +448,13 @@ void Hud::draw(OverlayRenderer& overlay) const {
     for (const Button& b : m_buttons) {
         const Color color = !b.enabled ? kTrack : &b != under ? kButton : m_pressed ? kPress : kHover;
         overlay.addPanel(m_pose, scaled(b.centre), b.width * m_scale, b.height * m_scale, 0.007f * m_scale, color);
-        overlay.addText(m_pose, scaled({b.centre.x, b.centre.y - kText * 0.36f}), kText * m_scale, 0.5f, b.label, b.enabled ? kLight : kDim);
+        const float baseline = b.centre.y - kText * 0.36f;
+        if (b.value.empty()) {
+            overlay.addText(m_pose, scaled({b.centre.x, baseline}), kText * m_scale, 0.5f, b.label, b.enabled ? kLight : kDim);
+        } else {
+            overlay.addText(m_pose, scaled({b.centre.x - b.width / 2 + 0.012f, baseline}), kText * m_scale, 0, b.label, kLight);
+            overlay.addText(m_pose, scaled({b.centre.x + b.width / 2 - 0.012f, baseline}), kText * m_scale, 1, b.value, kValue);
+        }
     }
     const int active = m_choosing ? -1 : m_pressed ? m_slider : sliderAt(m_pointer);
     for (int i = 0; i < int(m_sliders.size()); ++i) {

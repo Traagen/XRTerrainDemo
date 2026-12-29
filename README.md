@@ -26,7 +26,7 @@ This is a port of the DirectX version of [HoloLensTerrainGenDemo](https://github
 - Photoscanned grass, soil, rock, scree, sand, snow and ice, placed by height, slope and what the erosion did.
 - Soft shadows and sky light, recalculated whenever the terrain changes.
 - Terrains from 15 cm a side up to 8 m², enough for a full-size snooker table.
-- A control panel with sliders for size, height, the generator, the landmarks and the glaciers.
+- A control panel with sliders for size, height, the generator, the landmarks and the glaciers. Its first page shows which of these are in use.
 
 ## Windows
 
