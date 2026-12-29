@@ -160,6 +160,7 @@ private:
     bool m_showWireframe = false;        // of the room, while there is a terrain
 
     std::unique_ptr<LiveDepth> m_liveDepth;
+    std::unique_ptr<FrameStats> m_stats;
     std::unique_ptr<TerrainRenderer> m_terrainRenderer;
     std::unique_ptr<OverlayRenderer> m_overlay;
     std::unique_ptr<SceneMeshRenderer> m_sceneMeshRenderer;

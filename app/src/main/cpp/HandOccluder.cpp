@@ -153,12 +153,13 @@ void HandOccluder::addTube(const Joint& from, const Joint& to) {
     }
 }
 
-void HandOccluder::draw(VkCommandBuffer cmd, uint32_t frame, const std::array<Mat4, 2>& viewProjection) {
-    if (m_triangles.empty()) return;
+uint32_t HandOccluder::draw(VkCommandBuffer cmd, uint32_t frame, const std::array<Mat4, 2>& viewProjection) {
+    if (m_triangles.empty()) return 0;
     memcpy(m_vertices[frame].mapped, m_triangles.data(), m_triangles.size() * sizeof(Vertex));
     const VkDeviceSize offset = 0;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline);
     vkCmdPushConstants(cmd, m_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(viewProjection), viewProjection.data());
     vkCmdBindVertexBuffers(cmd, 0, 1, &m_vertices[frame].handle, &offset);
     vkCmdDraw(cmd, uint32_t(m_triangles.size()), 1, 0, 0);
+    return uint32_t(m_triangles.size() / 3);
 }

@@ -273,8 +273,8 @@ void OverlayRenderer::addRing(XrVector3f centre, XrVector3f eye, float radius, f
         addQuad(at(i, radius), at(i + 1, radius), at(i + 1, radius - thickness), at(i, radius - thickness), color, color);
 }
 
-void OverlayRenderer::draw(VkCommandBuffer cmd, uint32_t frame, const std::array<Mat4, 2>& viewProjection) {
-    if (m_shapes.empty()) return;
+uint32_t OverlayRenderer::draw(VkCommandBuffer cmd, uint32_t frame, const std::array<Mat4, 2>& viewProjection) {
+    if (m_shapes.empty()) return 0;
     memcpy(m_vertices[frame].mapped, m_shapes.data(), m_shapes.size() * sizeof(Vertex));
     const VkDeviceSize offset = 0;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline);
@@ -282,4 +282,5 @@ void OverlayRenderer::draw(VkCommandBuffer cmd, uint32_t frame, const std::array
     vkCmdPushConstants(cmd, m_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(viewProjection), viewProjection.data());
     vkCmdBindVertexBuffers(cmd, 0, 1, &m_vertices[frame].handle, &offset);
     vkCmdDraw(cmd, uint32_t(m_shapes.size()), 1, 0, 0);
+    return uint32_t(m_shapes.size() / 3);
 }

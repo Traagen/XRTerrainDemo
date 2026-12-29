@@ -76,6 +76,7 @@ private:
     VkDescriptorPool m_noDepthPool = VK_NULL_HANDLE;
     VkDescriptorSet m_noDepthSet = VK_NULL_HANDLE;
 
+    std::unique_ptr<FrameStats> m_stats;
     std::unique_ptr<TerrainRenderer> m_terrainRenderer;
     std::unique_ptr<OverlayRenderer> m_overlay;
     std::unique_ptr<GrowingTerrain> m_terrain;

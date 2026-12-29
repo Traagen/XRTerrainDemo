@@ -116,6 +116,7 @@ WindowsApp::WindowsApp(HINSTANCE instance) {
     }
 
     createNoDepth();
+    m_stats = std::make_unique<FrameStats>(*m_vk);
     m_terrainRenderer = std::make_unique<TerrainRenderer>(*m_vk, readAsset("material-color.txar"), readAsset("material-surface.txar"), m_renderPass, kSamples, m_noDepthLayout);
     m_overlay = std::make_unique<OverlayRenderer>(*m_vk, readAsset("Roboto-Medium.ttf"), m_renderPass, kSamples);
     newTerrain(std::random_device{}());
@@ -126,6 +127,7 @@ WindowsApp::WindowsApp(HINSTANCE instance) {
 
 WindowsApp::~WindowsApp() {
     vkDeviceWaitIdle(m_vk->device);
+    m_stats.reset();
     m_terrainRenderer.reset();
     m_overlay.reset();
     vkDestroyDescriptorPool(m_vk->device, m_noDepthPool, nullptr);
@@ -447,6 +449,7 @@ void WindowsApp::updateHud(double time) {
     Hud::Model model;
     model.settings = &m_settings;
     model.terrain = m_terrain.get();
+    model.stats = m_stats.get();
     model.width = &m_width;
     model.depth = &m_depth;
     model.canUndo = m_history.canUndo();
@@ -528,6 +531,7 @@ void WindowsApp::renderFrame() {
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     VK_CHECK(vkBeginCommandBuffer(frame.cmd, &begin));
+    m_stats->begin(frame.cmd, m_frameIndex, now());
     if (m_terrain->update()) m_terrainRenderer->upload(frame.cmd, m_frameIndex, *m_terrain);
 
     VkClearValue clear[2]{};
@@ -548,10 +552,11 @@ void WindowsApp::renderFrame() {
     // The shaders draw to two eyes, but only the first is on here.
     const Mat4 viewProjection = projection(cameraFov(), kNear, kFar) * rigidInverse(fromPose(cameraPose()));
     const Mat4 terrain = viewProjection * terrainToWorld(kTerrainPose, *m_terrain);
-    m_terrainRenderer->draw(frame.cmd, m_frameIndex, {terrain, terrain}, m_noDepthSet);
+    uint32_t triangles = m_terrainRenderer->draw(frame.cmd, m_frameIndex, {terrain, terrain}, m_noDepthSet);
     buildOverlay();
-    m_overlay->draw(frame.cmd, m_frameIndex, {viewProjection, viewProjection});
+    triangles += m_overlay->draw(frame.cmd, m_frameIndex, {viewProjection, viewProjection});
     vkCmdEndRenderPass(frame.cmd);
+    m_stats->end(frame.cmd, m_frameIndex, triangles);
     VK_CHECK(vkEndCommandBuffer(frame.cmd));
 
     const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;

@@ -22,16 +22,16 @@ public:
     void setTriangles(std::vector<Vertex> triangles);
     void setBase(const std::optional<Base>& base);
 
-    void drawWireframe(VkCommandBuffer cmd, uint32_t frame, const std::array<Mat4, 2>& viewProjection);
+    uint32_t drawWireframe(VkCommandBuffer cmd, uint32_t frame, const std::array<Mat4, 2>& viewProjection);
     // The set comes from LiveDepth, and leaves out what is no longer there.
-    void drawOccluder(VkCommandBuffer cmd, uint32_t frame, const std::array<Mat4, 2>& viewProjection, VkDescriptorSet depth);
+    uint32_t drawOccluder(VkCommandBuffer cmd, uint32_t frame, const std::array<Mat4, 2>& viewProjection, VkDescriptorSet depth);
     // The mesh without the surface under the terrain.
     LiveDepth::Triangles occluder();
 
 private:
     static constexpr size_t kMaxVertices = 3 * 150'000;
 
-    void draw(VkCommandBuffer cmd, uint32_t frame);
+    uint32_t draw(VkCommandBuffer cmd, uint32_t frame);
     void refresh();
 
     const VulkanContext& m_vk;

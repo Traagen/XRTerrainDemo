@@ -1,5 +1,6 @@
 #pragma once
 #include "OverlayRenderer.h"
+#include "FrameStats.h"
 #include "GrowingTerrain.h"
 #include <cmath>
 #include <functional>
@@ -15,6 +16,7 @@ public:
     struct Model {
         GeneratorSettings* settings = nullptr;
         const GrowingTerrain* terrain = nullptr;
+        const FrameStats* stats = nullptr;
         float* width = nullptr;
         float* depth = nullptr;
         bool* wireframe = nullptr;

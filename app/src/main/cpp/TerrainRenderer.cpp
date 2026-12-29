@@ -309,7 +309,7 @@ void TerrainRenderer::createPipeline(VkRenderPass renderPass, VkSampleCountFlagB
     m_pipeline = m_vk.createPipeline(desc);
 }
 
-void TerrainRenderer::draw(VkCommandBuffer cmd, uint32_t frame, const std::array<Mat4, 2>& modelViewProjection, VkDescriptorSet depth) const {
+uint32_t TerrainRenderer::draw(VkCommandBuffer cmd, uint32_t frame, const std::array<Mat4, 2>& modelViewProjection, VkDescriptorSet depth) const {
     auto& shading = *static_cast<Shading*>(m_shading[frame].mapped);
     for (int i = 0; i < 2; ++i) findEye(modelViewProjection[i], shading.eyes[i]);
     std::copy_n(TerrainLighting::kToSun, 3, shading.toSun);
@@ -324,4 +324,5 @@ void TerrainRenderer::draw(VkCommandBuffer cmd, uint32_t frame, const std::array
     vkCmdBindVertexBuffers(cmd, 0, 1, &m_vertices.handle, &offset);
     vkCmdBindIndexBuffer(cmd, m_indices.handle, 0, VK_INDEX_TYPE_UINT32);
     vkCmdDrawIndexed(cmd, m_indexCount, 1, 0, 0, 0);
+    return m_indexCount / 3;
 }

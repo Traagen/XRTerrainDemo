@@ -154,6 +154,14 @@ To compare the two ways of hiding the terrain behind real objects, `& $adb shell
 
 While a terrain grows, the top right of the panel shows what is happening and how far along it is: growing, adding landmarks, the ice age, or rain. After that it shows the size of the terrain.
 
+## Drawing speed
+
+The top of the panel's first page shows how the drawing is doing, averaged over half a second:
+
+- frames per second, and the time from one frame to the next. Both are held to the refresh rate of the display
+- the time that the GPU works on each frame, which shows how much room is left
+- the number of triangles in each frame, with the terrain, the panel, and on the headset also the room mesh and your hands. The headset draws them once for each eye, but they are only counted once
+
 ## Undo
 
 **Undo**, on every page of the panel, takes back the last change: a new terrain, a setting, or a press of **Defaults**. Press it again to go further back, up to 100 changes. The terrain grows again, exactly as it was. On the headset this also works after you choose another surface, which puts the earlier terrain on the new one.

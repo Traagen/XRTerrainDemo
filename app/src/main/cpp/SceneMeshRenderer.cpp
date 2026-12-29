@@ -118,27 +118,28 @@ LiveDepth::Triangles SceneMeshRenderer::occluder() {
     return m_positions;
 }
 
-void SceneMeshRenderer::drawWireframe(VkCommandBuffer cmd, uint32_t frame, const std::array<Mat4, 2>& viewProjection) {
+uint32_t SceneMeshRenderer::drawWireframe(VkCommandBuffer cmd, uint32_t frame, const std::array<Mat4, 2>& viewProjection) {
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_wireframe);
     vkCmdPushConstants(cmd, m_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(viewProjection), viewProjection.data());
-    draw(cmd, frame);
+    return draw(cmd, frame);
 }
 
-void SceneMeshRenderer::drawOccluder(VkCommandBuffer cmd, uint32_t frame, const std::array<Mat4, 2>& viewProjection, VkDescriptorSet depth) {
+uint32_t SceneMeshRenderer::drawOccluder(VkCommandBuffer cmd, uint32_t frame, const std::array<Mat4, 2>& viewProjection, VkDescriptorSet depth) {
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_occluder);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_occluderLayout, 0, 1, &depth, 0, nullptr);
     vkCmdPushConstants(cmd, m_occluderLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(viewProjection), viewProjection.data());
-    draw(cmd, frame);
+    return draw(cmd, frame);
 }
 
-void SceneMeshRenderer::draw(VkCommandBuffer cmd, uint32_t frame) {
+uint32_t SceneMeshRenderer::draw(VkCommandBuffer cmd, uint32_t frame) {
     refresh();
     if (m_stale[frame]) {
         std::copy(m_visible.begin(), m_visible.end(), static_cast<Vertex*>(m_vertices[frame].mapped));
         m_stale[frame] = false;
     }
-    if (m_visible.empty()) return;
+    if (m_visible.empty()) return 0;
     const VkDeviceSize offset = 0;
     vkCmdBindVertexBuffers(cmd, 0, 1, &m_vertices[frame].handle, &offset);
     vkCmdDraw(cmd, uint32_t(m_visible.size()), 1, 0, 0);
+    return uint32_t(m_visible.size() / 3);
 }

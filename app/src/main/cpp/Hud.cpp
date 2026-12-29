@@ -116,6 +116,13 @@ std::string print(const char* format, auto... values) {
     return text;
 }
 
+// With a comma between thousands.
+std::string grouped(uint32_t number) {
+    std::string text = std::to_string(number);
+    for (int at = int(text.size()) - 3; at > 0; at -= 3) text.insert(size_t(at), ",");
+    return text;
+}
+
 float stepped(float value, float step, float low, float high, int direction) {
     return std::clamp((std::round(value / step) + direction) * step, low, high);
 }
@@ -243,6 +250,12 @@ void Hud::layout(const Model& model) {
             return Action::Changed;
         });
     } else {
+        y -= kSmallText * 1.05f;
+        if (const auto stats = model.stats ? model.stats->average() : std::nullopt) {
+            m_texts.push_back({{left, y}, kSmallText, 0, print("%.0f fps, %.1f ms", stats->rate, 1000 / stats->rate) + (stats->gpu ? print(" (GPU %.1f)", *stats->gpu) : ""), kDim});
+            m_texts.push_back({{right, y}, kSmallText, 1, grouped(stats->triangles) + " triangles", kDim});
+        }
+        y -= kGap;
         const float first = next();
         button(left + (inner - third - kGap) / 2, first, inner - third - kGap, "Regrow", [] { return Action::Regrow; });
         undo(right - third / 2, first, third);

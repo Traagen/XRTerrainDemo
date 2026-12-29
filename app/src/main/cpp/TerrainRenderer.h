@@ -24,7 +24,8 @@ public:
     // Copies what the terrain shows to the GPU. Call outside a render pass, once per changed frame.
     void upload(VkCommandBuffer cmd, uint32_t frame, const GrowingTerrain& terrain);
     // The set comes from LiveDepth, and hides the terrain behind things that the room mesh lacks.
-    void draw(VkCommandBuffer cmd, uint32_t frame, const std::array<Mat4, 2>& modelViewProjection, VkDescriptorSet depth) const;
+    // Returns how many triangles it draws for each eye, as the other renderers do.
+    uint32_t draw(VkCommandBuffer cmd, uint32_t frame, const std::array<Mat4, 2>& modelViewProjection, VkDescriptorSet depth) const;
 
 private:
     void destroyTerrain();

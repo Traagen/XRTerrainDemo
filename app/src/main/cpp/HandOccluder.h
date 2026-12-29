@@ -17,7 +17,7 @@ public:
     void update(XrSpace space, XrTime displayTime);
     // Balls that enclose the hands and forearms, with room to spare. The time can be in the past.
     std::vector<DepthSensor::Ball> enclose(XrSpace space, XrTime time) const;
-    void draw(VkCommandBuffer cmd, uint32_t frame, const std::array<Mat4, 2>& viewProjection);
+    uint32_t draw(VkCommandBuffer cmd, uint32_t frame, const std::array<Mat4, 2>& viewProjection);
 
 private:
     struct Joint { XrVector3f position; float radius; };

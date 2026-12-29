@@ -74,6 +74,7 @@ App::App(android_app* app) : m_app(app) {
     }
 
     m_liveDepth = std::make_unique<LiveDepth>(*m_vk);
+    m_stats = std::make_unique<FrameStats>(*m_vk);
     m_terrainRenderer = std::make_unique<TerrainRenderer>(*m_vk, readAsset("material-color.txar"), readAsset("material-surface.txar"), m_renderPass, kSamples, m_liveDepth->setLayout());
     m_overlay = std::make_unique<OverlayRenderer>(*m_vk, readAsset("Roboto-Medium.ttf"), m_renderPass, kSamples);
     m_sceneMeshRenderer = std::make_unique<SceneMeshRenderer>(*m_vk, m_renderPass, kSamples, m_liveDepth->setLayout());
@@ -86,6 +87,7 @@ App::App(android_app* app) : m_app(app) {
 App::~App() {
     m_app->onAppCmd = nullptr;
     vkDeviceWaitIdle(m_vk->device);
+    m_stats.reset();
     m_terrainRenderer.reset();
     m_overlay.reset();
     m_sceneMeshRenderer.reset();
@@ -392,6 +394,7 @@ Hud::Model App::hudModel() {
     Hud::Model model;
     model.settings = &m_settings;
     model.terrain = m_terrain.get();
+    model.stats = m_stats.get();
     if (m_sceneMesh) model.wireframe = &m_showWireframe;
     model.canChooseSurface = m_sceneMesh != nullptr;
     model.canUndo = m_history.canUndo();
@@ -916,6 +919,7 @@ bool App::renderViews(XrTime displayTime, std::array<XrCompositionLayerProjectio
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     VK_CHECK(vkBeginCommandBuffer(frame.cmd, &begin));
 
+    m_stats->begin(frame.cmd, m_frameIndex, now());
     if (m_terrain && m_terrain->update()) m_terrainRenderer->upload(frame.cmd, m_frameIndex, *m_terrain);
 
     std::array<Mat4, 2> viewProjection;
@@ -943,24 +947,26 @@ bool App::renderViews(XrTime displayTime, std::array<XrCompositionLayerProjectio
     vkCmdSetViewport(frame.cmd, 0, 1, &viewport);
     vkCmdSetScissor(frame.cmd, 0, 1, &scissor);
     // The real room goes first, so that its depth hides the parts of the terrain behind it.
+    uint32_t triangles = 0;
     if (m_terrain) {
         updateLiveDepth(displayTime);
-        if (m_showWireframe) m_sceneMeshRenderer->drawWireframe(frame.cmd, m_frameIndex, viewProjection);
-        m_sceneMeshRenderer->drawOccluder(frame.cmd, m_frameIndex, viewProjection, m_liveDepth->set(m_frameIndex));
+        if (m_showWireframe) triangles += m_sceneMeshRenderer->drawWireframe(frame.cmd, m_frameIndex, viewProjection);
+        triangles += m_sceneMeshRenderer->drawOccluder(frame.cmd, m_frameIndex, viewProjection, m_liveDepth->set(m_frameIndex));
     } else {
-        m_sceneMeshRenderer->drawWireframe(frame.cmd, m_frameIndex, viewProjection);
+        triangles += m_sceneMeshRenderer->drawWireframe(frame.cmd, m_frameIndex, viewProjection);
     }
     if (m_terrain && m_handOccluder) {
         m_handOccluder->update(m_space, displayTime);
-        m_handOccluder->draw(frame.cmd, m_frameIndex, viewProjection);
+        triangles += m_handOccluder->draw(frame.cmd, m_frameIndex, viewProjection);
     }
     if (m_terrain) {
         const Mat4 model = terrainToWorld();
-        m_terrainRenderer->draw(frame.cmd, m_frameIndex, {viewProjection[0] * model, viewProjection[1] * model}, m_liveDepth->set(m_frameIndex));
+        triangles += m_terrainRenderer->draw(frame.cmd, m_frameIndex, {viewProjection[0] * model, viewProjection[1] * model}, m_liveDepth->set(m_frameIndex));
     }
     buildOverlay({views[0].pose.orientation, (views[0].pose.position + views[1].pose.position) * 0.5f});
-    m_overlay->draw(frame.cmd, m_frameIndex, viewProjection);
+    triangles += m_overlay->draw(frame.cmd, m_frameIndex, viewProjection);
     vkCmdEndRenderPass(frame.cmd);
+    m_stats->end(frame.cmd, m_frameIndex, triangles);
     VK_CHECK(vkEndCommandBuffer(frame.cmd));
 
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};

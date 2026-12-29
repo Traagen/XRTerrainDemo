@@ -38,7 +38,7 @@ public:
     // A ring facing the eye, drawn clockwise from the top for the given fraction of a turn.
     void addRing(XrVector3f centre, XrVector3f eye, float radius, float thickness, float fraction, Color color);
 
-    void draw(VkCommandBuffer cmd, uint32_t frame, const std::array<Mat4, 2>& viewProjection);
+    uint32_t draw(VkCommandBuffer cmd, uint32_t frame, const std::array<Mat4, 2>& viewProjection);
 
 private:
     struct Vertex { XrVector3f position; Color color; XrVector2f uv{-1, -1}; };  // uv is negative without text
