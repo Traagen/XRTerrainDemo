@@ -9,6 +9,8 @@ It runs in two places, from the same terrain, rendering and control panel code:
 
 This is a port of the DirectX version of [HoloLensTerrainGenDemo](https://github.com/Traagen/HoloLensTerrainGenDemo).
 
+**Built with AI:** Claude, through Claude Code, wrote the code and this readme. Traagen directed the work, made the decisions and tested it on the headset.
+
 ![The Windows version](docs/terrain.jpg)
 
 ## Features
