@@ -11,7 +11,7 @@ This is a port of the DirectX version of [HoloLensTerrainGenDemo](https://github
 
 **Built with AI:** Claude, through Claude Code, wrote the code and this readme. Traagen directed the work, made the decisions and tested it on the headset.
 
-![The Windows version](docs/terrain.jpg)
+![The Windows version, with glaciers on mountains made by uplift and rivers](docs/terrain.jpg)
 
 ## Features
 
