@@ -7,9 +7,10 @@ if "%ANDROID_HOME%"=="" set "ANDROID_HOME=G:\Android\Sdk"
 set "NDK=%ANDROID_HOME%\ndk\29.0.14206865"
 set "TOOLS=%ANDROID_HOME%\cmake\3.31.6\bin"
 set "OUT=%~dp0build"
-set "PATH=%PATH%;%ProgramFiles(x86)%\Microsoft Visual Studio\Installer"
+set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+set "VS="
 
-for /f "usebackq delims=" %%i in (`vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%i"
+for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%i"
 if "%VS%"=="" echo Visual Studio with C++ was not found.& goto failed
 call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul || goto failed
 

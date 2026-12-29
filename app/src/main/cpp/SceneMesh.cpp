@@ -1,10 +1,18 @@
 #include "SceneMesh.h"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <utility>
 
 namespace {
 constexpr XrExtent3Df kRegion{8, 5, 8};  // metres around the user
+
+// Whether everything that uses the block can rely on its numbers.
+bool isSound(const SceneMesh::Submesh& m) {
+    return m.indices.size() % 3 == 0 &&
+           std::all_of(m.indices.begin(), m.indices.end(), [&](uint32_t i) { return i < m.positions.size(); }) &&
+           std::all_of(m.positions.begin(), m.positions.end(), [](XrVector3f p) { return std::isfinite(p.x + p.y + p.z); });
+}
 }
 
 bool SceneMesh::isSupported(XrInstance instance, XrSystemId system) {
@@ -103,7 +111,14 @@ bool SceneMesh::update(XrSpace space, XrTime time, XrVector3f centre) {
     }
     m_timing = {};
     for (size_t i : changed) {
-        const Submesh& m = submeshes[i];
+        Submesh& m = submeshes[i];
+        if (!isSound(m)) {
+            LOGE("Left out a damaged block of the room mesh");
+            m.positions.clear();
+            m.normals.clear();
+            m.labels.clear();
+            m.indices.clear();
+        }
         const auto old = std::find_if(m_submeshes.begin(), m_submeshes.end(),
                                       [&](const Submesh& o) { return !memcmp(&o.id, &m.id, sizeof(XrUuid)); });
         const bool isNew = old == m_submeshes.end();
