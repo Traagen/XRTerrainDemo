@@ -10,11 +10,12 @@
 class RiverErosion {
 public:
     struct Settings {
-        float uplift;    // how fast the ground rises, times the usual
-        float rivers;    // how fast they cut, times the usual
-        float hardness;  // how much the rock differs from place to place, from 0 to 1
-        float valleys;   // how far large rivers wear away their banks, times the usual
-        float steepest;  // degrees that slopes hold before they slide
+        float uplift = 1;       // how fast the ground rises, times the usual
+        float rivers = 1;       // how fast they cut, times the usual
+        float hardness = 0.5f;  // how much the rock differs from place to place, from 0 to 1
+        float valleys = 1;      // how far large rivers wear away their banks, times the usual
+        float steepest = 44;    // degrees that slopes hold before they slide
+        bool operator==(const Settings&) const = default;
     };
     static constexpr unsigned kUsualSteps = 160;
 

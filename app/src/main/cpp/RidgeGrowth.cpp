@@ -58,7 +58,7 @@ RidgeGrowth::RidgeGrowth(unsigned columns, unsigned rows, float width, float dep
 
     // Summits go where there is most room.
     std::uniform_real_distribution<float> any(0, 1);
-    for (unsigned k = 0; k < std::max(settings.summits, 1u); ++k) {
+    for (unsigned k = 0; k < std::max(unsigned(settings.summits), 1u); ++k) {
         Point best{m_width / 2, m_depth / 2};
         float most = kNowhere;
         for (int i = 0; i < 40; ++i) {
@@ -142,7 +142,7 @@ bool RidgeGrowth::grow() {
     }
     std::erase_if(m_targets, [](const Target& t) { return t.distance == 0; });
     if (!m_targets.empty()) return true;
-    if (++m_round > m_settings.rounds) {
+    if (++m_round > unsigned(m_settings.rounds)) {
         m_done = true;
         return false;
     }

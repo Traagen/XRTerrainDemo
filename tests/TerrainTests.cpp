@@ -55,18 +55,18 @@ class Tests {
 public:
     explicit Tests(Method method) : m_name(kNames[int(method)]) {
         m_usual.method = method;
-        m_usual.keepBlowing = false;
+        m_usual.dunes.keepBlowing = false;
         m_usual.speed = 20;
         // Enough to tell the difference, but quick.
-        m_usual.steps = 100;
-        m_usual.riverAge = m_usual.duneAge = 0.3f;
+        m_usual.faults.steps = 100;
+        m_usual.rivers.age = m_usual.dunes.age = 0.3f;
         m_usual.erosion = 0.3f;
-        m_usual.iceAge = 0.2f;
+        m_usual.glaciers.length = 0.2f;
     }
 
     std::vector<std::string> run() {
         const bool sandy = m_usual.method == Method::Dunes;
-        const Change nothing = [](Settings&) {}, landmarks = [](Settings& s) { s.volcanoes = 1; s.craters = 2; }, glaciers = [](Settings& s) { s.glaciers = true; };
+        const Change nothing = [](Settings&) {}, landmarks = [](Settings& s) { s.landmarks.volcanoes = 1; s.landmarks.craters = 2; }, glaciers = [](Settings& s) { s.glaciers.on = true; };
         const Change everything = [&](Settings& s) { landmarks(s); glaciers(s); };
 
         speeds("speed", everything);
@@ -76,7 +76,7 @@ public:
         change("height and border", nothing, [](Settings& s) { s.height = 0.7f; s.border = 0.4f; });
         change("other generator", [&](Settings& s) { s.method = Method((int(s.method) + 1) % 6); }, nothing);
         if (sandy) {
-            change("longer dunes", nothing, [](Settings& s) { s.duneAge = 0.5f; });
+            change("longer dunes", nothing, [](Settings& s) { s.dunes.age = 0.5f; });
         } else {
             change("more rain", nothing, [](Settings& s) { s.erosion = 0.6f; });
             change("less rain", nothing, [](Settings& s) { s.erosion = 0.1f; });

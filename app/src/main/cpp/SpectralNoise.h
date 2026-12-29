@@ -6,10 +6,13 @@
 // waves are weakened as in pink noise, and what is left is turned back into a grid.
 class SpectralNoise {
 public:
-    // Slope is how fast waves weaken: their strength is 1 / frequency^slope. 0 leaves white noise.
-    // Waves longer than the feature size, in shorter sides of the area, don't get any stronger.
+    struct Settings {
+        float slope = 2;     // how fast waves weaken: their strength is 1 / frequency^slope. 0 leaves white noise
+        float features = 1;  // waves longer than this many shorter sides of the area don't get any stronger
+        bool operator==(const Settings&) const = default;
+    };
     // Changing the size of the area keeps the general shape for the same seed.
-    SpectralNoise(unsigned columns, unsigned rows, float width, float depth, float slope, float featureSize, unsigned seed);
+    SpectralNoise(unsigned columns, unsigned rows, float width, float depth, const Settings& settings, unsigned seed);
 
     // Fills a grid of columns x rows. Progress from 0 to 1 adds the waves, from long to short.
     void evaluate(float progress, std::vector<float>& grid);

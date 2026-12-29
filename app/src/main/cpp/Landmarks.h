@@ -7,10 +7,10 @@
 class Landmarks {
 public:
     struct Settings {
-        unsigned volcanoes;
-        float volcanoSize, lava;  // times the usual
-        unsigned craters;
-        float craterSize;         // times the usual
+        float volcanoes = 0;              // how many
+        float volcanoSize = 1, lava = 1;  // times the usual
+        float craters = 0;                // how many
+        float craterSize = 1;             // times the usual
         bool operator==(const Settings&) const = default;
     };
 
@@ -19,7 +19,7 @@ public:
 
     // Runs the next step. Returns false once everything is there.
     bool step();
-    bool finished() const { return m_landmark >= m_settings.volcanoes + m_settings.craters; }
+    bool finished() const { return m_landmark >= m_volcanoes + m_craters; }
     float progress() const;  // from 0 to 1
     // The heights with everything so far.
     void result(std::vector<float>& heights, float scale) const;
@@ -39,6 +39,7 @@ private:
     int m_columns, m_rows;
     float m_cellX, m_cellY, m_width, m_depth, m_unit;  // in shorter sides
     Settings m_settings;
+    unsigned m_volcanoes, m_craters;
     std::mt19937 m_random;
     unsigned m_landmark = 0, m_step = 0;  // which one is being made, and for how long
 

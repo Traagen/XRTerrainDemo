@@ -14,12 +14,13 @@
 class RidgeGrowth {
 public:
     struct Settings {
-        unsigned summits;  // where ridges start
-        float spacing;     // distance between the first ridges, times the usual
-        unsigned rounds;   // how many times closer points follow
-        float cover;       // part of the land with mountains, from 0 to 1
-        float winding;     // from 0 to 1
-        float steepness;   // of the slopes, times the usual
+        float summits = 3;      // where ridges start
+        float spacing = 1;      // distance between the first ridges, times the usual
+        float rounds = 3;       // how many times closer points follow
+        float cover = 0.85f;    // part of the land with mountains, from 0 to 1
+        float winding = 0.5f;   // from 0 to 1
+        float steepness = 1;    // of the slopes, times the usual
+        bool operator==(const Settings&) const = default;
     };
 
     // Heights are in parts of the unit, which is in the same measure as the size.

@@ -3,7 +3,6 @@
 #include <cmath>
 #include <cstdio>
 #include <numbers>
-#include <span>
 #include <utility>
 
 namespace {
@@ -28,96 +27,87 @@ constexpr Color kLight{0.9f, 0.95f, 1, 1}, kDim{0.38f, 0.5f, 0.66f, 1}, kValue{0
 
 constexpr float kMaxSide = 5.0f, kSideStep = 0.05f;
 
-struct Setting {
+// A slider for a value of a group of settings.
+template <class Group> struct Setting {
     const char* label;
-    float GeneratorSettings::*value;
+    float Group::*value;
     float low, high, step;
     const char* format;
     float shown;  // multiplies the value on the panel
 };
-constexpr Setting kHeight{"Height", &GeneratorSettings::height, 0.1f, 4, 0.1f, "%.0f%%", 100};
-constexpr Setting kBorder{"Border width", &GeneratorSettings::border, 0.08f, 0.6f, 0.02f, "%.0f%%", 100};
-constexpr Setting kErosion{"Erosion", &GeneratorSettings::erosion, 0, 3, 0.1f, "%.0f%%", 100};
-constexpr Setting kSpeed{"Growth speed", &GeneratorSettings::speed, 1, 20, 1, "\u00d7%.0f", 1};
-constexpr Setting kFaultSettings[] = {
-    {"Steps", &GeneratorSettings::steps, 50, 2000, 50, "%.0f", 1},
-    {"Fault levels", &GeneratorSettings::levels, 1, 9, 1, "%.0f", 1},
-    {"Fine detail", &GeneratorSettings::detail, 0.1f, 1, 0.05f, "%.0f%%", 100},
-    {"Fault angle", &GeneratorSettings::spread, 0, 85, 5, "\u00b1%.0f\u00b0", 1},
-    {"Smoothing", &GeneratorSettings::smoothing, 0, 0.6f, 0.02f, "%.0f%%", 100},
-    kBorder, kErosion, kSpeed,
+constexpr Setting<GeneratorSettings> kHeight{"Height", &GeneratorSettings::height, 0.1f, 4, 0.1f, "%.0f%%", 100};
+constexpr Setting<GeneratorSettings> kBorder{"Border width", &GeneratorSettings::border, 0.08f, 0.6f, 0.02f, "%.0f%%", 100};
+constexpr Setting<GeneratorSettings> kErosion{"Erosion", &GeneratorSettings::erosion, 0, 3, 0.1f, "%.0f%%", 100};
+constexpr Setting<GeneratorSettings> kSpeed{"Growth speed", &GeneratorSettings::speed, 1, 20, 1, "\u00d7%.0f", 1};
+constexpr Setting<GeneratorSettings> kWindSpeed{"Wind speed", &GeneratorSettings::speed, 1, 20, 1, "\u00d7%.0f", 1};
+constexpr Setting<GeneratorSettings::Faults> kFaultSettings[] = {
+    {"Steps", &GeneratorSettings::Faults::steps, 50, 2000, 50, "%.0f", 1},
+    {"Fault levels", &GeneratorSettings::Faults::levels, 1, 9, 1, "%.0f", 1},
+    {"Fine detail", &GeneratorSettings::Faults::detail, 0.1f, 1, 0.05f, "%.0f%%", 100},
+    {"Fault angle", &GeneratorSettings::Faults::spread, 0, 85, 5, "\u00b1%.0f\u00b0", 1},
+    {"Smoothing", &GeneratorSettings::Faults::smoothing, 0, 0.6f, 0.02f, "%.0f%%", 100},
 };
-constexpr Setting kNoiseSettings[] = {
-    {"Pink filter", &GeneratorSettings::slope, 0.5f, 3, 0.1f, "%.1f", 1},
-    {"Hill size", &GeneratorSettings::features, 0.1f, 2, 0.1f, "%.0f%%", 100},
-    {"Wide valleys", &GeneratorSettings::valleys, 0.4f, 4, 0.2f, "%.1f", 1},
-    kBorder, kErosion, kSpeed,
+constexpr Setting<GeneratorSettings::Noise> kNoiseSettings[] = {
+    {"Pink filter", &GeneratorSettings::Noise::slope, 0.5f, 3, 0.1f, "%.1f", 1},
+    {"Hill size", &GeneratorSettings::Noise::features, 0.1f, 2, 0.1f, "%.0f%%", 100},
+    {"Wide valleys", &GeneratorSettings::Noise::valleys, 0.4f, 4, 0.2f, "%.1f", 1},
 };
-
-constexpr Setting kRidgeSettings[] = {
-    {"Range size", &GeneratorSettings::ranges, 0.3f, 2.5f, 0.1f, "%.0f%%", 100},
-    {"Sharp crests", &GeneratorSettings::sharpness, 0, 1, 0.05f, "%.0f%%", 100},
-    {"Roughness", &GeneratorSettings::roughness, 0.2f, 0.8f, 0.05f, "%.0f%%", 100},
-    {"Bending", &GeneratorSettings::bend, 0, 3, 0.1f, "%.0f%%", 100},
-    {"Wide valleys", &GeneratorSettings::ridgeValleys, 0.4f, 4, 0.2f, "%.1f", 1},
-    kBorder, kErosion, kSpeed,
+constexpr Setting<GeneratorSettings::Ridges> kRidgeSettings[] = {
+    {"Range size", &GeneratorSettings::Ridges::size, 0.3f, 2.5f, 0.1f, "%.0f%%", 100},
+    {"Sharp crests", &GeneratorSettings::Ridges::sharpness, 0, 1, 0.05f, "%.0f%%", 100},
+    {"Roughness", &GeneratorSettings::Ridges::roughness, 0.2f, 0.8f, 0.05f, "%.0f%%", 100},
+    {"Bending", &GeneratorSettings::Ridges::bend, 0, 3, 0.1f, "%.0f%%", 100},
+    {"Wide valleys", &GeneratorSettings::Ridges::valleys, 0.4f, 4, 0.2f, "%.1f", 1},
 };
-constexpr Setting kRiverSettings[] = {
-    {"Uplift", &GeneratorSettings::uplift, 0.2f, 3, 0.1f, "%.0f%%", 100},
-    {"River strength", &GeneratorSettings::rivers, 0.2f, 3, 0.1f, "%.0f%%", 100},
-    {"Valley width", &GeneratorSettings::riverValleys, 0, 3, 0.1f, "%.0f%%", 100},
-    {"Uneven rock", &GeneratorSettings::hardness, 0, 1, 0.05f, "%.0f%%", 100},
-    {"Steepest slope", &GeneratorSettings::steepest, 15, 60, 1, "%.0f\u00b0", 1},
-    {"Age", &GeneratorSettings::riverAge, 0.1f, 3, 0.1f, "%.0f%%", 100},
-    kBorder, kErosion, kSpeed,
+constexpr Setting<GeneratorSettings::Rivers> kRiverSettings[] = {
+    {"Uplift", &GeneratorSettings::Rivers::uplift, 0.2f, 3, 0.1f, "%.0f%%", 100},
+    {"River strength", &GeneratorSettings::Rivers::rivers, 0.2f, 3, 0.1f, "%.0f%%", 100},
+    {"Valley width", &GeneratorSettings::Rivers::valleys, 0, 3, 0.1f, "%.0f%%", 100},
+    {"Uneven rock", &GeneratorSettings::Rivers::hardness, 0, 1, 0.05f, "%.0f%%", 100},
+    {"Steepest slope", &GeneratorSettings::Rivers::steepest, 15, 60, 1, "%.0f\u00b0", 1},
+    {"Age", &GeneratorSettings::Rivers::age, 0.1f, 3, 0.1f, "%.0f%%", 100},
 };
-
-constexpr Setting kColonizationSettings[] = {
-    {"Summits", &GeneratorSettings::summits, 1, 10, 1, "%.0f", 1},
-    {"Ridge spacing", &GeneratorSettings::ridgeSpacing, 0.6f, 2.5f, 0.1f, "%.0f%%", 100},
-    {"Smaller spurs", &GeneratorSettings::spurs, 0, 3, 1, "%.0f", 1},
-    {"Covered land", &GeneratorSettings::cover, 0.2f, 1, 0.05f, "%.0f%%", 100},
-    {"Winding", &GeneratorSettings::winding, 0, 1, 0.05f, "%.0f%%", 100},
-    {"Slopes", &GeneratorSettings::ridgeSlope, 0.4f, 2, 0.1f, "%.0f%%", 100},
-    kBorder, kErosion, kSpeed,
+constexpr Setting<RidgeGrowth::Settings> kColonizationSettings[] = {
+    {"Summits", &RidgeGrowth::Settings::summits, 1, 10, 1, "%.0f", 1},
+    {"Ridge spacing", &RidgeGrowth::Settings::spacing, 0.6f, 2.5f, 0.1f, "%.0f%%", 100},
+    {"Smaller spurs", &RidgeGrowth::Settings::rounds, 0, 3, 1, "%.0f", 1},
+    {"Covered land", &RidgeGrowth::Settings::cover, 0.2f, 1, 0.05f, "%.0f%%", 100},
+    {"Winding", &RidgeGrowth::Settings::winding, 0, 1, 0.05f, "%.0f%%", 100},
+    {"Slopes", &RidgeGrowth::Settings::steepness, 0.4f, 2, 0.1f, "%.0f%%", 100},
 };
-constexpr Setting kDuneSettings[] = {
-    {"Sand", &GeneratorSettings::sand, 0.2f, 3, 0.1f, "%.0f%%", 100},
-    {"Wind direction", &GeneratorSettings::windDirection, -180, 180, 5, "%.0f\u00b0", 1},
-    {"Wind swings by", &GeneratorSettings::windSwing, 0, 90, 5, "\u00b1%.0f\u00b0", 1},
-    {"Age", &GeneratorSettings::duneAge, 0.1f, 3, 0.1f, "%.0f%%", 100},
-    kBorder,
-    {"Wind speed", &GeneratorSettings::speed, 1, 20, 1, "\u00d7%.0f", 1},
+constexpr Setting<GeneratorSettings::Dunes> kDuneSettings[] = {
+    {"Sand", &GeneratorSettings::Dunes::sand, 0.2f, 3, 0.1f, "%.0f%%", 100},
+    {"Wind direction", &GeneratorSettings::Dunes::direction, -180, 180, 5, "%.0f\u00b0", 1},
+    {"Wind swings by", &GeneratorSettings::Dunes::swing, 0, 90, 5, "\u00b1%.0f\u00b0", 1},
+    {"Age", &GeneratorSettings::Dunes::age, 0.1f, 3, 0.1f, "%.0f%%", 100},
 };
 
 using Method = GeneratorSettings::Method;
-struct Generator { Method method; const char* name; std::span<const Setting> settings; };
-constexpr Generator kGenerators[] = {
-    {Method::Faults, "Faults", kFaultSettings},
-    {Method::Noise, "Noise (FFT)", kNoiseSettings},
-    {Method::Ridges, "Ridged noise", kRidgeSettings},
-    {Method::Rivers, "Uplift and rivers", kRiverSettings},
-    {Method::Colonization, "Space colonization", kColonizationSettings},
-    {Method::Dunes, "Sand dunes", kDuneSettings},
+constexpr struct { Method method; const char* name; } kGenerators[] = {
+    {Method::Faults, "Faults"},
+    {Method::Noise, "Noise (FFT)"},
+    {Method::Ridges, "Ridged noise"},
+    {Method::Rivers, "Uplift and rivers"},
+    {Method::Colonization, "Space colonization"},
+    {Method::Dunes, "Sand dunes"},
 };
 
-constexpr Setting kLandmarkSettings[] = {
-    {"Volcanoes", &GeneratorSettings::volcanoes, 0, 4, 1, "%.0f", 1},
-    {"Volcano size", &GeneratorSettings::volcanoSize, 0.4f, 1.6f, 0.1f, "%.0f%%", 100},
-    {"Lava flows", &GeneratorSettings::lava, 0, 3, 0.2f, "%.0f%%", 100},
-    {"Lava glow", &GeneratorSettings::lavaGlow, 0, 1, 0.05f, "%.0f%%", 100},
-    {"Craters", &GeneratorSettings::craters, 0, 20, 1, "%.0f", 1},
-    {"Crater size", &GeneratorSettings::craterSize, 0.4f, 2, 0.1f, "%.0f%%", 100},
+constexpr Setting<GeneratorSettings::Marks> kLandmarkSettings[] = {
+    {"Volcanoes", &GeneratorSettings::Marks::volcanoes, 0, 4, 1, "%.0f", 1},
+    {"Volcano size", &GeneratorSettings::Marks::volcanoSize, 0.4f, 1.6f, 0.1f, "%.0f%%", 100},
+    {"Lava flows", &GeneratorSettings::Marks::lava, 0, 3, 0.2f, "%.0f%%", 100},
+    {"Lava glow", &GeneratorSettings::Marks::glow, 0, 1, 0.05f, "%.0f%%", 100},
+    {"Craters", &GeneratorSettings::Marks::craters, 0, 20, 1, "%.0f", 1},
+    {"Crater size", &GeneratorSettings::Marks::craterSize, 0.4f, 2, 0.1f, "%.0f%%", 100},
 };
-
-constexpr Setting kGlacierSettings[] = {
-    {"Snow line", &GeneratorSettings::snowLine, 0.2f, 0.9f, 0.05f, "%.0f%% of peak", 100},
-    {"Ice age length", &GeneratorSettings::iceAge, 0.2f, 3, 0.1f, "%.0f%%", 100},
-    {"Plucking", &GeneratorSettings::quarrying, 0, 3, 0.1f, "%.0f%%", 100},
-    {"Grinding", &GeneratorSettings::abrasion, 0, 3, 0.1f, "%.0f%%", 100},
-    {"Sliding", &GeneratorSettings::sliding, 0.1f, 3, 0.1f, "%.0f%%", 100},
-    {"Moraines", &GeneratorSettings::moraines, 0, 3, 0.1f, "%.0f%%", 100},
-    {"Outwash gravel", &GeneratorSettings::outwash, 0, 3, 0.1f, "%.0f%%", 100},
+constexpr Setting<GeneratorSettings::Ice> kGlacierSettings[] = {
+    {"Snow line", &GeneratorSettings::Ice::snowLine, 0.2f, 0.9f, 0.05f, "%.0f%% of peak", 100},
+    {"Ice age length", &GeneratorSettings::Ice::length, 0.2f, 3, 0.1f, "%.0f%%", 100},
+    {"Plucking", &GeneratorSettings::Ice::quarrying, 0, 3, 0.1f, "%.0f%%", 100},
+    {"Grinding", &GeneratorSettings::Ice::abrasion, 0, 3, 0.1f, "%.0f%%", 100},
+    {"Sliding", &GeneratorSettings::Ice::sliding, 0.1f, 3, 0.1f, "%.0f%%", 100},
+    {"Moraines", &GeneratorSettings::Ice::moraines, 0, 3, 0.1f, "%.0f%%", 100},
+    {"Outwash gravel", &GeneratorSettings::Ice::outwash, 0, 3, 0.1f, "%.0f%%", 100},
 };
 
 std::string print(const char* format, auto... values) {
@@ -131,13 +121,11 @@ float stepped(float value, float step, float low, float high, int direction) {
 }
 
 float mostFor(float other) { return std::floor(std::min(kMaxSide, Terrain::kMaxArea / other) / kSideStep + 0.001f) * kSideStep; }
-
-void change(GeneratorSettings& settings, const Setting& s, int direction) {
-    settings.*s.value = stepped(settings.*s.value, s.step, s.low, s.high, direction);
-}
 }
 
-void Hud::stepHeight(GeneratorSettings& settings, int direction) { change(settings, kHeight, direction); }
+void Hud::stepHeight(GeneratorSettings& settings, int direction) {
+    settings.height = stepped(settings.height, kHeight.step, kHeight.low, kHeight.high, direction);
+}
 
 void Hud::stepSide(float& side, float other, int direction) {
     side = stepped(side, kSideStep, Terrain::kMinSide, mostFor(other), direction);
@@ -173,8 +161,12 @@ void Hud::layout(const Model& model) {
             return *value != before;
         }});
     };
-    auto setting = [&](const Setting& s) {
-        slider(s.label, print(s.format, model.settings->*s.value * s.shown), &(model.settings->*s.value), s.low, s.high, s.step, [high = s.high] { return high; });
+    auto setting = [&](const auto& s, auto& group) {
+        float& value = group.*s.value;
+        slider(s.label, print(s.format, value * s.shown), &value, s.low, s.high, s.step, [high = s.high] { return high; });
+    };
+    auto settings = [&](const auto& all, auto& group) {
+        for (const auto& s : all) setting(s, group);
     };
 
     y -= kTitle * 0.8f;
@@ -200,46 +192,61 @@ void Hud::layout(const Model& model) {
         button(0, next(), inner, *value ? on : off, [value] { *value = !*value; return Action::Changed; });
     };
     if (m_page == Page::Glaciers) {
-        toggle("Glaciers: off", "Glaciers: on", &model.settings->glaciers);
-        toggle("At the end: ice melts", "At the end: ice stays", &model.settings->keepIce);
-        for (const Setting& s : kGlacierSettings) setting(s);
-        lastRow([settings = model.settings] {
-            const GeneratorSettings usual;
-            for (const Setting& s : kGlacierSettings) settings->*s.value = usual.*s.value;
-            settings->keepIce = usual.keepIce;
+        GeneratorSettings::Ice& glaciers = model.settings->glaciers;
+        toggle("Glaciers: off", "Glaciers: on", &glaciers.on);
+        toggle("At the end: ice melts", "At the end: ice stays", &glaciers.keepIce);
+        settings(kGlacierSettings, glaciers);
+        lastRow([&glaciers] {
+            glaciers = {.on = glaciers.on};
             return Action::Changed;
         });
     } else if (m_page == Page::Landmarks) {
-        for (const Setting& s : kLandmarkSettings) setting(s);
+        settings(kLandmarkSettings, model.settings->landmarks);
         lastRow([settings = model.settings] {
-            const GeneratorSettings usual;
-            for (const Setting& s : kLandmarkSettings) settings->*s.value = usual.*s.value;
+            settings->landmarks = {};
             return Action::Changed;
         });
     } else if (m_page == Page::Generator) {
         const float row = next();
         m_chooser = row;
-        const Generator* current = kGenerators;
-        for (const Generator& g : kGenerators) {
-            const bool chosen = g.method == model.settings->method;
-            if (chosen) current = &g;
+        GeneratorSettings& all = *model.settings;
+        for (const auto& g : kGenerators) {
+            const bool chosen = g.method == all.method;
+            if (chosen) m_chosen = g.name;
             if (m_choosing) m_choices.push_back({row - kRow * float(m_choices.size() + 1), g.name, chosen, [settings = model.settings, method = g.method] { settings->method = method; }});
         }
-        m_chosen = current->name;
-        for (const Setting& s : current->settings) setting(s);
-        if (sandy) toggle("When grown: wind stops", "When grown: wind keeps blowing", &model.settings->keepBlowing);
-        lastRow([settings = model.settings, current] {
+        // Shows the sliders of a group, and lets a button bring back its defaults.
+        std::function<void()> restore;
+        auto own = [&](const auto& sliders, auto& group) {
+            settings(sliders, group);
+            restore = [&group] { group = {}; };
+        };
+        switch (all.method) {
+        case Method::Faults: own(kFaultSettings, all.faults); break;
+        case Method::Noise: own(kNoiseSettings, all.noise); break;
+        case Method::Ridges: own(kRidgeSettings, all.ridges); break;
+        case Method::Rivers: own(kRiverSettings, all.rivers); break;
+        case Method::Colonization: own(kColonizationSettings, all.colonization); break;
+        case Method::Dunes: own(kDuneSettings, all.dunes); break;
+        }
+        setting(kBorder, all);
+        if (!sandy) setting(kErosion, all);
+        setting(sandy ? kWindSpeed : kSpeed, all);
+        if (sandy) toggle("When grown: wind stops", "When grown: wind keeps blowing", &all.dunes.keepBlowing);
+        lastRow([&all, sandy, restore] {
             // What isn't on this page stays.
             const GeneratorSettings usual;
-            for (const Setting& s : current->settings) settings->*s.value = usual.*s.value;
-            if (current->method == Method::Dunes) settings->keepBlowing = usual.keepBlowing;
+            restore();
+            all.border = usual.border;
+            all.speed = usual.speed;
+            if (!sandy) all.erosion = usual.erosion;
             return Action::Changed;
         });
     } else {
         const float first = next();
         button(left + (inner - third - kGap) / 2, first, inner - third - kGap, "Regrow", [] { return Action::Regrow; });
         undo(right - third / 2, first, third);
-        setting(kHeight);
+        setting(kHeight, *model.settings);
         if (model.width && model.depth) {
             auto side = [&](const char* label, float* value, const float* other) {
                 slider(label, print("%.2f m", *value), value, Terrain::kMinSide, kMaxSide, kSideStep, [other] { return mostFor(*other); });
@@ -259,13 +266,13 @@ void Hud::layout(const Model& model) {
             m_buttons.back().value = std::move(value);
         };
         const GeneratorSettings& s = *model.settings;
-        open("Generator", std::find_if(std::begin(kGenerators), std::end(kGenerators), [&](const Generator& g) { return g.method == s.method; })->name, Page::Generator);
+        open("Generator", std::find_if(std::begin(kGenerators), std::end(kGenerators), [&](const auto& g) { return g.method == s.method; })->name, Page::Generator);
         if (!sandy) {
             auto count = [](float number, const char* one, const char* more) { return number > 0 ? print("%.0f %s", number, number > 1 ? more : one) : std::string(); };
-            const std::string volcanoes = count(s.volcanoes, "volcano", "volcanoes"), craters = count(s.craters, "crater", "craters");
+            const std::string volcanoes = count(s.landmarks.volcanoes, "volcano", "volcanoes"), craters = count(s.landmarks.craters, "crater", "craters");
             const std::string both = volcanoes + (volcanoes.empty() || craters.empty() ? "" : ", ") + craters;
             open("Landmarks", both.empty() ? "None" : both, Page::Landmarks);
-            open("Glaciers", s.glaciers ? "On" : "Off", Page::Glaciers);
+            open("Glaciers", s.glaciers.on ? "On" : "Off", Page::Glaciers);
         }
     }
     m_height = -y - kGap + kMargin;

@@ -40,7 +40,7 @@ const std::vector<Complex>& transformedWhiteNoise(unsigned seed) {
 }
 }
 
-SpectralNoise::SpectralNoise(unsigned columns, unsigned rows, float width, float depth, float slope, float featureSize, unsigned seed)
+SpectralNoise::SpectralNoise(unsigned columns, unsigned rows, float width, float depth, const Settings& settings, unsigned seed)
     : m_columns(columns), m_rows(rows), m_allColumns(unsigned(pocketfft::detail::util::good_size_real(columns))),
       m_allRows(unsigned(pocketfft::detail::util::good_size_cmplx(rows))), m_waves(size_t(m_allColumns / 2 + 1) * m_allRows),
       m_faded(m_waves.size()), m_all(size_t(m_allColumns) * m_allRows) {
@@ -48,7 +48,7 @@ SpectralNoise::SpectralNoise(unsigned columns, unsigned rows, float width, float
     width *= float(m_allColumns) / columns;
     depth *= float(m_allRows) / rows;
     const std::vector<Complex>& noise = transformedWhiteNoise(seed);
-    const float longest = 1 / featureSize;
+    const float longest = 1 / settings.features;
     const int limitX = std::min(int(m_allColumns), kNoiseSize), limitY = std::min(int(m_allRows), kNoiseSize);
     for (int row = 0; row < int(m_allRows); ++row) {
         const int y = 2 * row <= int(m_allRows) ? row : row - int(m_allRows);  // the second half holds negative frequencies
@@ -58,7 +58,7 @@ SpectralNoise::SpectralNoise(unsigned columns, unsigned rows, float width, float
             const float frequency = std::hypot(x * side / width, y * side / depth);
             const Complex value = noise[size_t(y < 0 ? y + kNoiseSize : y) * (kNoiseSize / 2 + 1) + x];
             Wave& wave = m_waves[size_t(row) * (m_allColumns / 2 + 1) + x];
-            wave = {value * std::pow(std::hypot(frequency, longest), -slope), std::log2(frequency)};
+            wave = {value * std::pow(std::hypot(frequency, longest), -settings.slope), std::log2(frequency)};
             m_lastOctave = std::max(m_lastOctave, wave.octave);
         }
     }

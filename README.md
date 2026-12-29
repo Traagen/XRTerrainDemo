@@ -245,6 +245,8 @@ The model treats the terrain as a mountain range 15 km across. Real ice ages tak
 
 The terrain is in `Terrain`, `SpectralNoise`, `RidgedNoise`, `RiverErosion`, `RidgeGrowth`, `SandDunes`, `Landmarks`, `GlacialErosion`, `IceFlow`, `Erosion` and `TerrainLighting`. `GrowingTerrain` runs all of these in the background, a step for each frame. The drawing is in `TerrainRenderer`, and the control panel is in `Hud`.
 
+To add a generator, give it a group in `GeneratorSettings` and a `Method`, handle that in the `switch`es and `advance` of `Terrain`, and add its name and sliders to `Hud`. `tests` has a list of generators too.
+
 New files go into `sources.cmake` if both versions use them, and otherwise into the `CMakeLists.txt` of one.
 
 You only need `tools/pack_materials.py` to change the materials. The start of the script explains how to use it.

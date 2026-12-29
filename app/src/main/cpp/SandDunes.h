@@ -10,9 +10,10 @@
 class SandDunes {
 public:
     struct Settings {
-        float sand;       // average depth, times the usual
-        float direction;  // where the wind blows to, in degrees from the right to the back
-        float swing;      // how far the wind turns to either side, in degrees
+        float sand = 1;       // average depth, times the usual
+        float direction = 0;  // where the wind blows to, in degrees from the right to the back
+        float swing = 0;      // how far the wind turns to either side, in degrees
+        bool operator==(const Settings&) const = default;
     };
     // Short, so that dunes move smoothly.
     static constexpr unsigned kUsualGusts = 4800, kGustsAtOnce = 24;

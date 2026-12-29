@@ -32,7 +32,7 @@ float larger(float a, float b, float round) {
 }
 
 Landmarks::Landmarks(std::vector<float> heights, unsigned columns, unsigned rows, float width, float depth, float unit, const Settings& settings, unsigned seed)
-    : m_columns(int(columns)), m_rows(int(rows)), m_settings(settings), m_bumps(heights.size(), 0.0f), m_ground(std::move(heights)),
+    : m_columns(int(columns)), m_rows(int(rows)), m_settings(settings), m_volcanoes(unsigned(settings.volcanoes)), m_craters(unsigned(settings.craters)), m_bumps(heights.size(), 0.0f), m_ground(std::move(heights)),
       m_lava(m_ground.size(), 0.0f), m_heat(m_lava), m_ash(m_lava), m_stones(m_lava), m_ashBefore(m_lava), m_stonesBefore(m_lava), m_lavaBefore(m_lava), m_moved(m_lava), m_movedHeat(m_lava) {
     const float side = std::min(width, depth);
     m_width = width / side;
@@ -68,13 +68,13 @@ Landmarks::Place Landmarks::choosePlace(float radius, float margin) {
 
 float Landmarks::progress() const {
     // Volcanoes take much longer than craters.
-    const unsigned volcano = kRaising + (m_settings.lava > 0 ? kErupting + kCooling : 0), volcanoes = std::min(m_landmark, m_settings.volcanoes);
-    return float(volcanoes * volcano + (m_landmark - volcanoes) * kImpact + m_step) / float(m_settings.volcanoes * volcano + m_settings.craters * kImpact);
+    const unsigned volcano = kRaising + (m_settings.lava > 0 ? kErupting + kCooling : 0), volcanoes = std::min(m_landmark, m_volcanoes);
+    return float(volcanoes * volcano + (m_landmark - volcanoes) * kImpact + m_step) / float(m_volcanoes * volcano + m_craters * kImpact);
 }
 
 bool Landmarks::step() {
     if (finished()) return false;
-    const bool volcano = m_landmark < m_settings.volcanoes;
+    const bool volcano = m_landmark < m_volcanoes;
     if (m_step == 0) {
         m_before = m_ground;
         m_ashBefore = m_ash;
@@ -208,7 +208,7 @@ void Landmarks::erupt() {
 void Landmarks::beginCrater() {
     std::uniform_real_distribution<float> any(0, 1);
     // Small ones are more common. The first is large.
-    const bool first = m_landmark == m_settings.volcanoes;
+    const bool first = m_landmark == m_volcanoes;
     const float t = first ? 0.85f : std::pow(any(m_random), 2.2f);
     m_place = choosePlace(m_settings.craterSize * kSmallCrater * std::pow(kLargeCrater / kSmallCrater, t), 0.18f);
     float sum = 0;

@@ -3,16 +3,20 @@
 #include "GlacialErosion.h"
 #include "Landmarks.h"
 #include "RidgeGrowth.h"
+#include "RidgedNoise.h"
 #include "RiverErosion.h"
 #include "SandDunes.h"
+#include "SpectralNoise.h"
 #include <functional>
 #include <memory>
 #include <optional>
 #include <random>
 #include <vector>
 
-// What shapes a terrain. The defaults for faults are the original demo's values. Height and spacing also
-// depend on the size of the terrain; see Terrain.
+// What shapes a terrain. Each step has its own settings, and the usual values are the defaults. Those of faults are the
+// original demo's. Height and spacing also depend on the size of the terrain; see Terrain. Whatever a slider can
+// change is a float, even if it only takes whole numbers. Each group needs its own operator==, or the one of its base
+// would leave out what it adds.
 struct GeneratorSettings {
     enum class Method { Faults, Noise, Ridges, Rivers, Colonization, Dunes };
     Method method = Method::Faults;
@@ -21,56 +25,41 @@ struct GeneratorSettings {
     float speed = 1;         // steps for each frame, if there is time
     float erosion = 1;       // how much rain falls once the terrain has its shape
 
-    // For faults
-    float steps = 500;       // how many rounds of faults to add up
-    float levels = 5;        // each fault splits its area in two, this many times over
-    float detail = 0.5f;     // height of each level compared to the one before
-    float spread = 45;       // degrees that a fault can stray from square to its parent
-    float smoothing = 0.1f;  // how much each point follows its neighbour, every step
+    struct Faults {
+        float steps = 500;       // how many rounds of faults to add up
+        float levels = 5;        // each fault splits its area in two, this many times over
+        float detail = 0.5f;     // height of each level compared to the one before
+        float spread = 45;       // degrees that a fault can stray from square to its parent
+        float smoothing = 0.1f;  // how much each point follows its neighbour, every step
+        bool operator==(const Faults&) const = default;
+    } faults;
+    struct Noise : SpectralNoise::Settings {
+        float valleys = 1.6f;    // above 1 widens the valleys and sharpens the peaks
+        bool operator==(const Noise&) const = default;
+    } noise;
+    struct Ridges : RidgedNoise::Settings {
+        float valleys = 1.4f;    // as above
+        bool operator==(const Ridges&) const = default;
+    } ridges;
+    struct Rivers : RiverErosion::Settings {
+        float age = 1;           // times the usual
+        bool operator==(const Rivers&) const = default;
+    } rivers;
+    RidgeGrowth::Settings colonization;
+    struct Dunes : SandDunes::Settings {
+        float age = 1;           // times the usual
+        bool keepBlowing = true; // the dunes move on when they are done
+        bool operator==(const Dunes&) const = default;
+    } dunes;                     // these get no landmarks, glaciers or rain
 
-    // For noise
-    float slope = 2;         // how much weaker short waves are; see SpectralNoise
-    float features = 1;      // size of the largest hills, compared to the shorter side
-    float valleys = 1.6f;    // above 1 widens the valleys and sharpens the peaks
-
-    // For ridged noise; see RidgedNoise
-    float ranges = 1;        // times the usual size
-    float sharpness = 0.8f, roughness = 0.5f;
-    float bend = 1;          // times the usual
-    float ridgeValleys = 1.4f;  // as above
-
-    // For mountains that rise while rivers cut into them; see RiverErosion
-    float uplift = 1, rivers = 1;  // times the usual
-    float hardness = 0.5f;
-    float riverValleys = 1;  // times the usual
-    float steepest = 44;     // degrees
-    float riverAge = 1;      // times the usual
-
-    // For ridges that branch out by space colonization; see RidgeGrowth
-    float summits = 3;       // how many
-    float ridgeSpacing = 1;  // times the usual
-    float spurs = 3;         // how many times smaller ones follow
-    float cover = 0.85f;     // part of the land with mountains
-    float winding = 0.5f;
-    float ridgeSlope = 1;    // times the usual
-
-    // For sand dunes, which get neither glaciers nor rain; see SandDunes
-    float sand = 1;          // times the usual
-    float windDirection = 0, windSwing = 0;  // degrees
-    float duneAge = 1;       // times the usual
-    bool keepBlowing = true; // the dunes move on when they are done
-
-    // Volcanoes and craters on top of any of these but the dunes; see Landmarks
-    float volcanoes = 0, craters = 0;  // how many
-    float volcanoSize = 1, lava = 1, craterSize = 1;  // times the usual
-    float lavaGlow = 0.6f;
-
-    // For an ice age before the rain; see GlacialErosion
-    bool glaciers = false;
-    bool keepIce = false;    // stop when the ice is at its largest
-    float snowLine = 0.45f;  // as a part of the highest peak
-    float iceAge = 1;        // times the usual length
-    float quarrying = 1, abrasion = 1, sliding = 1, moraines = 1, outwash = 1;  // times the usual
+    struct Marks : Landmarks::Settings {
+        float glow = 0.6f;       // of the lava
+        bool operator==(const Marks&) const = default;
+    } landmarks;
+    struct Ice : GlacialErosion::Settings {
+        bool on = false;
+        bool operator==(const Ice&) const = default;
+    } glaciers;
 
     bool operator==(const GeneratorSettings&) const = default;
 };
@@ -91,7 +80,7 @@ public:
     std::optional<Stage> stage() const;
     // Whether it is made of sand, and where the wind blows to.
     bool sandy() const { return m_settings.method == GeneratorSettings::Method::Dunes; }
-    float windDirection() const { return m_settings.windDirection; }
+    float windDirection() const { return m_settings.dunes.direction; }
     // Whether the last update changed the heights. It may have to wait for work in the background.
     bool changed() const { return m_changed; }
     // Flattens the terrain so that it grows again, with a different shape.
@@ -130,12 +119,13 @@ private:
     static bool isNoise(const GeneratorSettings& settings) {
         return settings.method == GeneratorSettings::Method::Noise || settings.method == GeneratorSettings::Method::Ridges;
     }
-    unsigned stepCount() const;
+    unsigned stepCount(const GeneratorSettings& settings) const;
+    unsigned stepCount() const { return stepCount(m_settings); }
     unsigned rainCount() const;
-    Landmarks::Settings landmarks(const GeneratorSettings& settings) const;
+    static Landmarks::Settings landmarks(const GeneratorSettings& settings);
     bool building() const { return landmarks(m_settings) != Landmarks::Settings{} && !(m_landmarks && m_landmarks->finished()); }
-    bool freezing() const { return m_settings.glaciers && !sandy() && !(m_glaciers && m_glaciers->finished()); }
-    bool growing() const { return m_iteration < stepCount() || building() || freezing() || m_rain < rainCount() || (sandy() && m_settings.keepBlowing); }
+    bool freezing() const { return m_settings.glaciers.on && !sandy() && !(m_glaciers && m_glaciers->finished()); }
+    bool growing() const { return m_iteration < stepCount() || building() || freezing() || m_rain < rainCount() || (sandy() && m_settings.dunes.keepBlowing); }
     void advance();
     void show();
     void build();

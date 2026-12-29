@@ -1,11 +1,8 @@
 #include "Terrain.h"
-#include "RidgedNoise.h"
 #include "SmoothNoise.h"
-#include "SpectralNoise.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <tuple>
 
 namespace {
 constexpr float kPi = 3.14159265f;
@@ -25,6 +22,9 @@ constexpr float kFrameBudget = 0.004f;  // seconds for extra steps
 float spacing(float width, float depth) {
     return std::min(kMaxSpacing, std::max(std::min(width, depth) / kSamplesAcross, std::sqrt(width * depth / kSmallGrid)));
 }
+
+// Compares only what an algorithm gets, without what the terrain adds to its settings.
+template <class Settings> bool sameBase(const Settings& a, const Settings& b) { return a == b; }
 
 struct Hit { float x, y, along, alongOther; };
 
@@ -58,10 +58,10 @@ bool Terrain::update() {
 
 void Terrain::advance() {
     if (sandy()) {
-        if (!m_dunes) m_dunes = std::make_unique<SandDunes>(m_columns, m_rows, SandDunes::Settings{m_settings.sand, m_settings.windDirection, m_settings.windSwing}, m_seed);
+        if (!m_dunes) m_dunes = std::make_unique<SandDunes>(m_columns, m_rows, m_settings.dunes, m_seed);
         const unsigned started = m_dunes->startedGusts(), wanted = stepCount(), speed = unsigned(m_settings.speed);
         // They only grow quickly at first.
-        const unsigned gusts = started < wanted ? std::min(speed * SandDunes::kGustsAtOnce, wanted - started) : m_settings.keepBlowing ? speed : 0;
+        const unsigned gusts = started < wanted ? std::min(speed * SandDunes::kGustsAtOnce, wanted - started) : m_settings.dunes.keepBlowing ? speed : 0;
         m_changed = m_dunes->update(m_grown, kDuneHeight * m_width / (m_columns - 1), gusts);
         m_iteration = m_dunes->gusts();
         if (m_changed) shapeBorder();
@@ -80,10 +80,7 @@ void Terrain::advance() {
     }
     if (m_settings.method == GeneratorSettings::Method::Rivers) {
         const float unit = kUsualPeak * m_sizeScale;
-        if (!m_rivers) {
-            const RiverErosion::Settings settings{m_settings.uplift, m_settings.rivers, m_settings.hardness, m_settings.riverValleys, m_settings.steepest};
-            m_rivers = std::make_unique<RiverErosion>(m_columns, m_rows, m_width, m_depth, unit, settings, m_seed);
-        }
+        if (!m_rivers) m_rivers = std::make_unique<RiverErosion>(m_columns, m_rows, m_width, m_depth, unit, m_settings.rivers, m_seed);
         m_changed = m_rivers->update(m_grown, unit, stepCount(), unsigned(m_settings.speed));
         m_iteration = m_rivers->steps();
         if (m_changed) shapeBorder();
@@ -91,10 +88,7 @@ void Terrain::advance() {
     }
     if (m_settings.method == GeneratorSettings::Method::Colonization) {
         const float unit = kUsualPeak * m_sizeScale;
-        if (!m_ridges) {
-            const RidgeGrowth::Settings settings{unsigned(m_settings.summits), m_settings.ridgeSpacing, unsigned(m_settings.spurs), m_settings.cover, m_settings.winding, m_settings.ridgeSlope};
-            m_ridges = std::make_unique<RidgeGrowth>(m_columns, m_rows, m_width, m_depth, unit, settings, m_seed);
-        }
+        if (!m_ridges) m_ridges = std::make_unique<RidgeGrowth>(m_columns, m_rows, m_width, m_depth, unit, m_settings.colonization, m_seed);
         m_changed = m_ridges->update(m_grown, unit, unsigned(m_settings.speed));
         if (m_changed) {
             ++m_iteration;
@@ -111,14 +105,14 @@ void Terrain::advance() {
     shapeBorder();
 }
 
-unsigned Terrain::stepCount() const {
-    switch (m_settings.method) {
+unsigned Terrain::stepCount(const GeneratorSettings& settings) const {
+    switch (settings.method) {
     case GeneratorSettings::Method::Noise:
     case GeneratorSettings::Method::Ridges: return kNoiseSteps;
-    case GeneratorSettings::Method::Rivers: return unsigned(std::lround(m_settings.riverAge * RiverErosion::kUsualSteps));
+    case GeneratorSettings::Method::Rivers: return unsigned(std::lround(settings.rivers.age * RiverErosion::kUsualSteps));
     case GeneratorSettings::Method::Colonization: return m_ridges && m_ridges->finished() ? m_iteration : m_iteration + 1;  // it ends when all space is taken
-    case GeneratorSettings::Method::Dunes: return unsigned(std::lround(m_settings.duneAge * SandDunes::kUsualGusts));
-    default: return unsigned(m_settings.steps);
+    case GeneratorSettings::Method::Dunes: return unsigned(std::lround(settings.dunes.age * SandDunes::kUsualGusts));
+    default: return unsigned(settings.faults.steps);
     }
 }
 
@@ -140,11 +134,21 @@ std::optional<Terrain::Stage> Terrain::stage() const {
     return std::nullopt;
 }
 
-// No size or amount of lava matters without a volcano, and so on.
-Landmarks::Settings Terrain::landmarks(const GeneratorSettings& settings) const {
-    if (settings.method == GeneratorSettings::Method::Dunes) return {};
-    const unsigned volcanoes = unsigned(settings.volcanoes), craters = unsigned(settings.craters);
-    return {volcanoes, volcanoes ? settings.volcanoSize : 0, volcanoes ? settings.lava : 0, craters, craters ? settings.craterSize : 0};
+// The defaults if there are none. No size or amount of lava matters without a volcano, and so on.
+Landmarks::Settings Terrain::landmarks(const GeneratorSettings& settings) {
+    const Landmarks::Settings& wanted = settings.landmarks;
+    Landmarks::Settings used;
+    if (settings.method == GeneratorSettings::Method::Dunes) return used;
+    if (wanted.volcanoes > 0) {
+        used.volcanoes = wanted.volcanoes;
+        used.volcanoSize = wanted.volcanoSize;
+        used.lava = wanted.lava;
+    }
+    if (wanted.craters > 0) {
+        used.craters = wanted.craters;
+        used.craterSize = wanted.craterSize;
+    }
+    return used;
 }
 
 void Terrain::build() {
@@ -166,9 +170,8 @@ void Terrain::build() {
 
 void Terrain::freeze() {
     if (!m_glaciers) {
-        const GlacialErosion::Settings settings{m_settings.snowLine, m_settings.iceAge, m_settings.quarrying, m_settings.abrasion, m_settings.sliding, m_settings.moraines, m_settings.outwash, m_settings.keepIce};
         m_unfrozen = m_heights;
-        m_glaciers = std::make_unique<GlacialErosion>(m_heights, m_columns, m_rows, m_width, m_depth, kUsualPeak * m_sizeScale, settings);
+        m_glaciers = std::make_unique<GlacialErosion>(m_heights, m_columns, m_rows, m_width, m_depth, kUsualPeak * m_sizeScale, m_settings.glaciers);
     }
     m_changed = m_glaciers->update(m_heights);
 }
@@ -218,7 +221,7 @@ void Terrain::addFaults() {
     std::seed_seq seed{m_seed, m_iteration};
     m_random.seed(seed);
     iterateFaultFormation(kAmplitude * m_sizeScale);
-    smooth(m_settings.smoothing);
+    smooth(m_settings.faults.smoothing);
     ++m_iteration;
 }
 
@@ -259,11 +262,10 @@ void Terrain::restart() {
 void Terrain::evaluateNoise() {
     if (!m_noise) {
         if (m_settings.method == GeneratorSettings::Method::Noise) {
-            auto noise = std::make_shared<SpectralNoise>(m_columns, m_rows, m_width, m_depth, m_settings.slope, m_settings.features, m_seed);
+            auto noise = std::make_shared<SpectralNoise>(m_columns, m_rows, m_width, m_depth, m_settings.noise, m_seed);
             m_noise = [noise](float progress, std::vector<float>& grid) { noise->evaluate(progress, grid); };
         } else {
-            const RidgedNoise::Settings settings{m_settings.ranges, m_settings.sharpness, m_settings.roughness, m_settings.bend};
-            auto noise = std::make_shared<RidgedNoise>(m_columns, m_rows, m_width, m_depth, settings, m_seed);
+            auto noise = std::make_shared<RidgedNoise>(m_columns, m_rows, m_width, m_depth, m_settings.ridges, m_seed);
             m_noise = [noise](float progress, std::vector<float>& grid) { noise->evaluate(progress, grid); };
         }
         m_noise(1, m_grown);
@@ -275,7 +277,7 @@ void Terrain::evaluateNoise() {
     m_noise(progress, m_grown);
     // Rises from the ground at first, because the noise starts out flat but halfway up.
     const float peak = kUsualPeak * m_sizeScale * std::min(progress * 3, 1.0f);
-    const float valleys = m_settings.method == GeneratorSettings::Method::Noise ? m_settings.valleys : m_settings.ridgeValleys;
+    const float valleys = m_settings.method == GeneratorSettings::Method::Noise ? m_settings.noise.valleys : m_settings.ridges.valleys;
     for (float& height : m_grown) height = peak * std::pow(std::clamp((height - m_noiseLow) / (m_noiseHigh - m_noiseLow), 0.0f, 1.0f), valleys);
     shapeBorder();
 }
@@ -325,40 +327,33 @@ void Terrain::makeUnevenness() {
     for (int size = 0; size < 3; ++size, strength /= 2, cell /= 2) addBumps(m_uneven, m_columns, m_rows, cell, strength, random);
 }
 
-// The height only matters for what is shown.
+// Only what the generator itself uses matters here. Everything else can change later on.
 bool Terrain::needsRestart(const GeneratorSettings& settings) const {
-    GeneratorSettings before = m_settings;
-    before.height = settings.height;
-    before.speed = settings.speed;
-    before.erosion = settings.erosion;
-    before.border = settings.border;
-    before.glaciers = settings.glaciers;
-    before.keepIce = settings.keepIce;
-    before.volcanoes = settings.volcanoes;
-    before.craters = settings.craters;
-    before.volcanoSize = settings.volcanoSize;
-    before.lava = settings.lava;
-    before.craterSize = settings.craterSize;
-    before.lavaGlow = settings.lavaGlow;
-    before.snowLine = settings.snowLine;
-    before.iceAge = settings.iceAge;
-    before.quarrying = settings.quarrying;
-    before.abrasion = settings.abrasion;
-    before.sliding = settings.sliding;
-    before.moraines = settings.moraines;
-    before.outwash = settings.outwash;
-    // Fewer or more steps only matter from here on, unless there are already too many.
-    if (m_iteration <= unsigned(settings.steps)) before.steps = settings.steps;
-    if (!m_rivers || m_rivers->startedSteps() <= unsigned(std::lround(settings.riverAge * RiverErosion::kUsualSteps))) before.riverAge = settings.riverAge;
-    if (!m_dunes || m_dunes->startedGusts() <= unsigned(std::lround(settings.duneAge * SandDunes::kUsualGusts))) before.duneAge = settings.duneAge;
-    before.keepBlowing = settings.keepBlowing;
-    return !(before == settings);
+    if (settings.method != m_settings.method) return true;
+    // Growing for longer, or not as long, only matters from here on, unless it has gone too far already.
+    switch (settings.method) {
+    case GeneratorSettings::Method::Faults: {
+        GeneratorSettings::Faults before = m_settings.faults;
+        if (m_iteration <= unsigned(settings.faults.steps)) before.steps = settings.faults.steps;
+        return before != settings.faults;
+    }
+    case GeneratorSettings::Method::Noise: return settings.noise != m_settings.noise;
+    case GeneratorSettings::Method::Ridges: return settings.ridges != m_settings.ridges;
+    case GeneratorSettings::Method::Rivers:
+        return !sameBase<RiverErosion::Settings>(settings.rivers, m_settings.rivers) ||
+               (settings.rivers.age != m_settings.rivers.age && m_rivers && m_rivers->startedSteps() > stepCount(settings));
+    case GeneratorSettings::Method::Colonization: return settings.colonization != m_settings.colonization;
+    case GeneratorSettings::Method::Dunes:
+        return !sameBase<SandDunes::Settings>(settings.dunes, m_settings.dunes) ||
+               (settings.dunes.age != m_settings.dunes.age && m_dunes && m_dunes->startedGusts() > stepCount(settings));
+    }
+    return true;
 }
 
 // Whether the ice age has to start over, from the terrain's first shape.
 bool Terrain::changesGlaciers(const GeneratorSettings& settings) const {
-    auto choices = [](const GeneratorSettings& s) { return std::tuple(s.keepIce, s.snowLine, s.iceAge, s.quarrying, s.abrasion, s.sliding, s.moraines, s.outwash); };
-    return settings.glaciers != m_settings.glaciers || (settings.glaciers && choices(settings) != choices(m_settings));
+    const GeneratorSettings::Ice &before = m_settings.glaciers, &after = settings.glaciers;
+    return after.on != before.on || (after.on && !sameBase<GlacialErosion::Settings>(before, after));
 }
 
 bool Terrain::appliesAtOnce(const GeneratorSettings& settings) const {
@@ -377,8 +372,7 @@ void Terrain::finishNoise() {
 void Terrain::apply(const GeneratorSettings& settings) {
     const bool restarts = needsRestart(settings), atOnce = appliesAtOnce(settings);
     if (restarts && atOnce) {
-        auto choices = [](const GeneratorSettings& s) { return std::tuple(s.slope, s.features, s.ranges, s.sharpness, s.roughness, s.bend); };
-        if (choices(settings) != choices(m_settings)) m_noise = nullptr;
+        if (!sameBase<SpectralNoise::Settings>(settings.noise, m_settings.noise) || !sameBase<RidgedNoise::Settings>(settings.ridges, m_settings.ridges)) m_noise = nullptr;
         m_settings = settings;
         return finishNoise();
     }
@@ -409,7 +403,7 @@ void Terrain::describeGround(std::vector<uint32_t>& texels) const {
 }
 
 void Terrain::describeLandmarks(std::vector<uint32_t>& texels) const {
-    if (m_landmarks) m_landmarks->describe(m_settings.lavaGlow, texels);
+    if (m_landmarks) m_landmarks->describe(m_settings.landmarks.glow, texels);
     else texels.assign(m_heights.size(), 0);
 }
 
@@ -421,11 +415,11 @@ void Terrain::describeIce(std::vector<uint32_t>& texels) const {
 // Each fault starts on its parent's line and runs until it meets the border or an older fault.
 void Terrain::buildFaultTree() {
     auto& tree = m_faults;
-    tree.resize((size_t(1) << int(m_settings.levels)) - 1);
+    tree.resize((size_t(1) << int(m_settings.faults.levels)) - 1);
     const float right = float(m_columns - 1), top = float(m_rows - 1);
     std::uniform_real_distribution<float> distX(0, right), distY(0, top);
     std::uniform_real_distribution<float> distAlong(0.25f, 0.75f);
-    std::uniform_real_distribution<float> distAngle(-m_settings.spread * kPi / 180, m_settings.spread * kPi / 180);
+    std::uniform_real_distribution<float> distAngle(-m_settings.faults.spread * kPi / 180, m_settings.faults.spread * kPi / 180);
 
     tree[0].start = {distX(m_random), distY(m_random)};
     tree[0].end = {distX(m_random), distY(m_random)};
@@ -464,13 +458,13 @@ void Terrain::buildFaultTree() {
 
 void Terrain::iterateFaultFormation(float amplitude) {
     buildFaultTree();
-    const int levels = int(m_settings.levels);
+    const int levels = int(m_settings.faults.levels);
 
     for (unsigned y = 0; y < m_rows; ++y)
         for (unsigned x = 0; x < m_columns; ++x) {
             size_t node = 0;
             float amp = amplitude, h = 0;
-            for (int d = 0; d < levels; ++d, amp *= m_settings.detail) {
+            for (int d = 0; d < levels; ++d, amp *= m_settings.faults.detail) {
                 const Fault& f = m_faults[node];
                 const bool right = (x - f.start.x) * (f.end.y - f.start.y) - (f.end.x - f.start.x) * (y - f.start.y) > 0;
                 h += right ? amp : -amp;

@@ -8,10 +8,11 @@
 class RidgedNoise {
 public:
     struct Settings {
-        float size;       // distance between ranges, times the usual
-        float sharpness;  // of the crests, from 0 to 1
-        float roughness;  // strength of each copy compared to the one before
-        float bend;       // times the usual
+        float size = 1;          // distance between ranges, times the usual
+        float sharpness = 0.8f;  // of the crests, from 0 to 1
+        float roughness = 0.5f;  // strength of each copy compared to the one before
+        float bend = 1;          // times the usual
+        bool operator==(const Settings&) const = default;
     };
     // Changing the size of the area keeps the middle for the same seed.
     RidgedNoise(unsigned columns, unsigned rows, float width, float depth, const Settings& settings, unsigned seed);

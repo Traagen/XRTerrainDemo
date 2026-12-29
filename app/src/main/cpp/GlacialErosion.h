@@ -11,12 +11,13 @@
 class GlacialErosion {
 public:
     struct Settings {
-        float snowLine;   // where snow outlasts the summer at the coldest time, as a part of the highest peak
-        float length;     // times the usual ice age
-        float quarrying, abrasion, sliding;  // times the usual
-        float moraines;   // how much of the rock stays on the terrain, times the usual
-        float outwash;    // how much gravel the meltwater brings, times the usual
-        bool keepIce;     // stops at the coldest time
+        float snowLine = 0.45f;  // where snow outlasts the summer at the coldest time, as a part of the highest peak
+        float length = 1;        // times the usual ice age
+        float quarrying = 1, abrasion = 1, sliding = 1;  // times the usual
+        float moraines = 1;      // how much of the rock stays on the terrain, times the usual
+        float outwash = 1;       // how much gravel the meltwater brings, times the usual
+        bool keepIce = false;    // stops at the coldest time
+        bool operator==(const Settings&) const = default;
     };
 
     // The unit is the usual height of the highest peak, in the same measure as the heights and the size.
