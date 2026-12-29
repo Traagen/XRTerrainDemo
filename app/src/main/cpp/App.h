@@ -92,6 +92,7 @@ private:
     void updateOccluderBase();
     void placeTerrain(const Placement& placement, XrTime displayTime);
     void placeFloatingTerrain();
+    void regrow();
     void chooseAnotherSurface();
     void setTerrain(float width, float depth, const XrPosef& pose);
     void updateSurfaces(XrTime displayTime);

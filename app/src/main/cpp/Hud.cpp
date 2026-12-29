@@ -238,7 +238,7 @@ void Hud::layout(const Model& model) {
         if (model.wireframe)
             button(0, next(), inner, *model.wireframe ? "Hide room wireframe" : "Show room wireframe", [shown = model.wireframe] {
                 *shown = !*shown;
-                return Action::Changed;
+                return Action::None;
             });
         if (model.canChooseSurface) button(0, next(), inner, "Choose another surface", [] { return Action::ChooseSurface; });
         const float centre = next();

@@ -51,7 +51,8 @@ public:
     float height() const { return m_height; }
     enum class Page { Terrain, Generator, Landmarks, Glaciers };
     Page page() const { return m_page; }
-    void show(Page page) { m_page = page; m_choosing = false; }
+    // Not while a slider is held, because it would go on as a different one.
+    void show(Page page) { if (!sliding()) { m_page = page; m_choosing = false; } }
 
     // One step up or down, for keyboard shortcuts.
     static void stepHeight(GeneratorSettings& settings, int direction);

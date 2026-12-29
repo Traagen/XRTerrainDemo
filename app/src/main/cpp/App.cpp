@@ -393,9 +393,7 @@ void App::updateHud() {
     const bool pressed = pointing && pointing->pinching && pointing->ready && pointing->held >= kPanelHold;
     switch (m_hud.update(pointing ? std::optional(pointing->aim.onPanel) : std::nullopt, pressed)) {
     case Hud::Action::Regrow:
-        LOGI("Regenerating terrain");
-        m_terrain->reset();
-        m_growing = true;
+        regrow();
         break;
     case Hud::Action::ChooseSurface:
         chooseAnotherSurface();
@@ -504,9 +502,7 @@ void App::updateHand(Hand& hand, XrTime displayTime) {
             placeTerrain(hand.aim.placement, displayTime);
             hand.aim.target = Target::None;  // holding on shouldn't act on the new terrain
         } else {
-            LOGI("Regenerating terrain");
-            m_terrain->reset();
-            m_growing = true;
+            regrow();
         }
     } else if (hand.used && m_sceneMesh && hand.held >= kReselectHold) {
         chooseAnotherSurface();
@@ -600,17 +596,15 @@ void App::onAppCommand(int32_t command) {
 // Starts whatever the user has allowed, and asks for one missing permission at a time.
 void App::startSensing() {
     if (m_prompting) return;
-    if (!m_sceneMesh) {
-        if (m_terrain) return;  // floating, because the room can't be read
-        if (m_meshingSupported && hasPermission(m_app->activity, SceneMesh::kPermission)) {
-            m_sceneMesh = std::make_unique<SceneMesh>(m_instance, m_system, m_session);
-            startDepthSensor();
-        } else {
-            if (m_meshingSupported && ask(SceneMesh::kPermission, m_roomRequests)) return;
-            LOGI("Surface detection isn't available");
-            placeFloatingTerrain();
-            return;
-        }
+    // The user can also allow it later, in the settings.
+    if (!m_sceneMesh && m_meshingSupported && hasPermission(m_app->activity, SceneMesh::kPermission)) {
+        m_sceneMesh = std::make_unique<SceneMesh>(m_instance, m_system, m_session);
+        startDepthSensor();
+    }
+    if (!m_sceneMesh && !m_terrain) {
+        if (m_meshingSupported && ask(SceneMesh::kPermission, m_roomRequests)) return;
+        LOGI("Surface detection isn't available");
+        placeFloatingTerrain();
     }
     if (m_handOccluder || !m_handsSupported) return;
     if (hasPermission(m_app->activity, HandOccluder::kPermission))
@@ -732,6 +726,12 @@ void App::setTerrain(float width, float depth, const XrPosef& pose) {
     LOGI("Growing a %.2f x %.2f m terrain", width, depth);
 }
 
+void App::regrow() {
+    LOGI("Regenerating terrain");
+    m_terrain->reset();
+    m_growing = m_heightsChanged = true;  // some generators take a while to show anything new
+}
+
 void App::placeTerrain(const Placement& placement, XrTime displayTime) {
     setTerrain(placement.width, placement.depth, placement.pose);
     XrAnchorSpaceCreateInfoANDROID info{XR_TYPE_ANCHOR_SPACE_CREATE_INFO_ANDROID};
@@ -782,7 +782,7 @@ void App::buildOverlay(XrVector3f eye) {
         const XrVector3f point = aim.point + normalize(eye - aim.point) * 0.02f;
         m_overlay->addLine(aim.origin, point, eye, 0.003f, kPointer);
         m_overlay->addRing(point, eye, 0.018f, 0.003f, 1, kPointer);
-        if (!hand.pinching || aim.target == Target::Panel) continue;
+        if (!hand.pinching || !hand.ready || aim.target == Target::Panel) continue;
         if (!hand.used)
             m_overlay->addRing(point, eye, 0.028f, 0.007f, float(hand.held) / kPinchHold, kPreviewEdge);
         else if (m_sceneMesh)

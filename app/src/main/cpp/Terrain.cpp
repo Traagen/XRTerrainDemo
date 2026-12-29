@@ -357,10 +357,7 @@ bool Terrain::apply(const GeneratorSettings& settings) {
     const bool rebuilds = landmarks(settings) != landmarks(m_settings), refreezes = changesGlaciers(settings), reshapes = settings.border != m_settings.border;
     m_settings = settings;
     if (!restarts) {
-        // More rain can simply follow, but it can't be taken back, nor can anything that comes before it change.
-        if (rebuilds || m_iteration < stepCount()) undoLandmarks();
-        else if (refreezes || reshapes) undoErosion();
-        else if (m_rain > rainCount()) undoRain();
+        // First, because shaping the border again needs heights that match the settings.
         if (scale != 1) {
             for (float& h : m_grown) h *= scale;
             for (float& h : m_plain) h *= scale;
@@ -370,6 +367,10 @@ bool Terrain::apply(const GeneratorSettings& settings) {
             if (m_erosion) m_erosion->rescale(scale);
             if (m_glaciers) m_glaciers->rescale(scale);
         }
+        // More rain can simply follow, but it can't be taken back, nor can anything that comes before it change.
+        if (rebuilds || m_iteration < stepCount()) undoLandmarks();
+        else if (refreezes || reshapes) undoErosion();
+        else if (m_rain > rainCount()) undoRain();
         if (reshapes) shapeBorder();
     } else {
         restart();
