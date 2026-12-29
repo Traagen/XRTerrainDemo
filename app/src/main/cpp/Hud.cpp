@@ -161,6 +161,10 @@ void Hud::layout(const Model& model) {
     auto button = [&](float centreX, float centreY, float width, const char* label, std::function<Action()> press) {
         m_buttons.push_back({{centreX, centreY}, width, kRow, label, std::move(press)});
     };
+    auto undo = [&](float centreX, float centreY, float width) {
+        button(centreX, centreY, width, "Undo", [] { return Action::Undo; });
+        m_buttons.back().enabled = model.canUndo;
+    };
     auto slider = [&](const char* label, std::string shown, float* value, float low, float high, float step, std::function<float()> most) {
         m_sliders.push_back({next(), (*value - low) / (high - low), label, std::move(shown), [=](float fraction) {
             const float before = *value;
@@ -179,7 +183,14 @@ void Hud::layout(const Model& model) {
                                                             model.terrain->maxHeight() * 100), kDim});
     y -= 0.012f;
 
-    const float half = (inner - kGap) / 2;
+    const float third = (inner - 2 * kGap) / 3;
+    // The last row of every page but the first.
+    auto lastRow = [&](std::function<Action()> defaults) {
+        const float centre = next();
+        button(left + third / 2, centre, third, "Defaults", std::move(defaults));
+        undo(0, centre, third);
+        button(right - third / 2, centre, third, "Back", [this] { m_page = Page::Terrain; return Action::None; });
+    };
     auto toggle = [&](const char* off, const char* on, bool* value) {
         button(0, next(), inner, *value ? on : off, [value] { *value = !*value; return Action::Changed; });
     };
@@ -187,23 +198,19 @@ void Hud::layout(const Model& model) {
         toggle("Glaciers: off", "Glaciers: on", &model.settings->glaciers);
         toggle("At the end: ice melts", "At the end: ice stays", &model.settings->keepIce);
         for (const Setting& s : kGlacierSettings) setting(s);
-        const float centre = next();
-        button(left + half / 2, centre, half, "Defaults", [settings = model.settings] {
+        lastRow([settings = model.settings] {
             const GeneratorSettings usual;
             for (const Setting& s : kGlacierSettings) settings->*s.value = usual.*s.value;
             settings->keepIce = usual.keepIce;
             return Action::Changed;
         });
-        button(right - half / 2, centre, half, "Back", [this] { m_page = Page::Terrain; return Action::None; });
     } else if (m_page == Page::Landmarks) {
         for (const Setting& s : kLandmarkSettings) setting(s);
-        const float centre = next();
-        button(left + half / 2, centre, half, "Defaults", [settings = model.settings] {
+        lastRow([settings = model.settings] {
             const GeneratorSettings usual;
             for (const Setting& s : kLandmarkSettings) settings->*s.value = usual.*s.value;
             return Action::Changed;
         });
-        button(right - half / 2, centre, half, "Back", [this] { m_page = Page::Terrain; return Action::None; });
     } else if (m_page == Page::Generator) {
         const float row = next();
         m_chooser = row;
@@ -216,17 +223,17 @@ void Hud::layout(const Model& model) {
         m_chosen = current->name;
         for (const Setting& s : current->settings) setting(s);
         if (sandy) toggle("When grown: wind stops", "When grown: wind keeps blowing", &model.settings->keepBlowing);
-        const float centre = next();
-        button(left + half / 2, centre, half, "Defaults", [settings = model.settings, current] {
+        lastRow([settings = model.settings, current] {
             // What isn't on this page stays.
             const GeneratorSettings usual;
             for (const Setting& s : current->settings) settings->*s.value = usual.*s.value;
             if (current->method == Method::Dunes) settings->keepBlowing = usual.keepBlowing;
             return Action::Changed;
         });
-        button(right - half / 2, centre, half, "Back", [this] { m_page = Page::Terrain; return Action::None; });
     } else {
-        button(0, next(), inner, "Regrow", [] { return Action::Regrow; });
+        const float first = next();
+        button(left + (inner - third - kGap) / 2, first, inner - third - kGap, "Regrow", [] { return Action::Regrow; });
+        undo(right - third / 2, first, third);
         setting(kHeight);
         if (model.width && model.depth) {
             auto side = [&](const char* label, float* value, const float* other) {
@@ -242,7 +249,6 @@ void Hud::layout(const Model& model) {
             });
         if (model.canChooseSurface) button(0, next(), inner, "Choose another surface", [] { return Action::ChooseSurface; });
         const float centre = next();
-        const float third = (inner - 2 * kGap) / 3;
         button(sandy ? 0 : left + third / 2, centre, sandy ? inner : third, "Generator", [this] { m_page = Page::Generator; return Action::None; });
         if (!sandy) {
             button(0, centre, third, "Landmarks", [this] { m_page = Page::Landmarks; return Action::None; });
@@ -361,7 +367,7 @@ bool Hud::overHandle(std::optional<XrVector2f> point) const {
 const Hud::Button* Hud::buttonAt(std::optional<XrVector2f> point) const {
     if (point)
         for (const Button& b : m_buttons)
-            if (std::abs(point->x - b.centre.x) <= b.width / 2 && std::abs(point->y - b.centre.y) <= (b.height + kGap) / 2) return &b;
+            if (b.enabled && std::abs(point->x - b.centre.x) <= b.width / 2 && std::abs(point->y - b.centre.y) <= (b.height + kGap) / 2) return &b;
     return nullptr;
 }
 
@@ -427,9 +433,9 @@ void Hud::draw(OverlayRenderer& overlay) const {
                          m_moving ? kPress : overHandle(m_pointer) ? kLight : kHandle);
     const Button* under = m_choosing ? nullptr : buttonAt(m_pointer);
     for (const Button& b : m_buttons) {
-        const Color color = &b != under ? kButton : m_pressed ? kPress : kHover;
+        const Color color = !b.enabled ? kTrack : &b != under ? kButton : m_pressed ? kPress : kHover;
         overlay.addPanel(m_pose, scaled(b.centre), b.width * m_scale, b.height * m_scale, 0.007f * m_scale, color);
-        overlay.addText(m_pose, scaled({b.centre.x, b.centre.y - kText * 0.36f}), kText * m_scale, 0.5f, b.label, kLight);
+        overlay.addText(m_pose, scaled({b.centre.x, b.centre.y - kText * 0.36f}), kText * m_scale, 0.5f, b.label, b.enabled ? kLight : kDim);
     }
     const int active = m_choosing ? -1 : m_pressed ? m_slider : sliderAt(m_pointer);
     for (int i = 0; i < int(m_sliders.size()); ++i) {

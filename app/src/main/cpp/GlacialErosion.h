@@ -25,8 +25,6 @@ public:
     GlacialErosion(const GlacialErosion&) = delete;
     GlacialErosion& operator=(const GlacialErosion&) = delete;
 
-    // Only changes the measure of the heights.
-    void rescale(float factor) { m_scale *= factor; }
     // Writes the heights of the ground, with the ice on top, if there is something new. The first call starts the
     // work. The border stays as it is. Returns whether the heights changed. The end result doesn't depend on
     // how often this is called.

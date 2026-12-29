@@ -11,8 +11,6 @@ public:
 
     // The unit is the usual height of the highest peak, in the same measure as the heights and the spacing.
     Erosion(unsigned columns, unsigned rows, float spacing, float unit, unsigned seed);
-    // Only changes the measure. The ground keeps the marks of the rain so far.
-    void rescale(float factor) { m_unit *= factor; m_spacing *= factor; }
     // Keeps the rain from changing these samples, such as those under ice: anything but 0.
     void protect(std::vector<uint8_t> samples) { m_protected = std::move(samples); }
     // The border always stays as it is.

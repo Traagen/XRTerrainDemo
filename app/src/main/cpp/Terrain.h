@@ -96,6 +96,8 @@ public:
     // grows again, though other glaciers only need to start over from the shape. The random numbers stay the same, so that the effect of a setting can be
     // compared. Returns whether it is growing.
     bool apply(const GeneratorSettings& settings);
+    // Brings back a terrain that had this seed. Returns whether it is growing.
+    bool restore(const GeneratorSettings& settings, unsigned seed);
     // Whether applying these keeps the terrain visible, so that it can follow a slider.
     bool appliesAtOnce(const GeneratorSettings& settings) const;
     // Completes noise without growing it, except for the glaciers and the rain. The other generators take too long for that. Returns whether it is still growing.
@@ -106,7 +108,7 @@ public:
     unsigned columns() const { return m_columns; }
     unsigned rows() const { return m_rows; }
     unsigned seed() const { return m_seed; }
-    const std::vector<float>& heights() const { return m_heights; }
+    const std::vector<float>& heights() const { return m_shown; }
     // The marks that the erosion left on every sample; see Erosion::describe. All 0 before it.
     void describeGround(std::vector<uint32_t>& texels) const;
     // Lava, ash and what impacts threw out; see Landmarks::describe. All 0 without them.
@@ -133,6 +135,8 @@ private:
     bool building() const { return landmarks(m_settings) != Landmarks::Settings{} && !(m_landmarks && m_landmarks->finished()); }
     bool freezing() const { return m_settings.glaciers && !sandy() && !(m_glaciers && m_glaciers->finished()); }
     bool growing() const { return m_iteration < stepCount() || building() || freezing() || m_rain < rainCount() || (sandy() && m_settings.keepBlowing); }
+    void advance();
+    void show();
     void build();
     void freeze();
     void erode();
@@ -154,7 +158,8 @@ private:
     unsigned m_columns, m_rows;
     GeneratorSettings m_settings;
     std::vector<float> m_grown;    // as the generators make it, with the landmarks, but without coming down to the border
-    std::vector<float> m_heights;  // with everything applied
+    std::vector<float> m_heights;  // with everything applied, but still as tall as usual
+    std::vector<float> m_shown;    // times the height that the user wants. Nothing else depends on that, so that it can change at any time
     std::vector<float> m_uneven, m_broad, m_line;  // for shapeBorder: a pattern from about -1 to 1, broad heights, and one row or column
     std::vector<Fault> m_faults;  // complete binary tree: the children of i are 2i+1 (left) and 2i+2 (right)
     // Fills a grid with noise for a progress from 0 to 1. Made when first needed. The full noise is between these two values.
@@ -165,7 +170,7 @@ private:
     std::unique_ptr<SandDunes> m_dunes;
     std::unique_ptr<Landmarks> m_landmarks;
     std::vector<float> m_plain;  // from before them
-    // Their results are proportional to the height too. The heights from before each are kept, to start again from.
+    // The heights from before each are kept, to start again from.
     std::unique_ptr<GlacialErosion> m_glaciers;
     std::vector<float> m_unfrozen;
     std::unique_ptr<Erosion> m_erosion;

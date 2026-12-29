@@ -119,6 +119,7 @@ WindowsApp::WindowsApp(HINSTANCE instance) {
     m_terrainRenderer = std::make_unique<TerrainRenderer>(*m_vk, readAsset("material-color.txar"), readAsset("material-surface.txar"), m_renderPass, kSamples, m_noDepthLayout);
     m_overlay = std::make_unique<OverlayRenderer>(*m_vk, readAsset("Roboto-Medium.ttf"), m_renderPass, kSamples);
     newTerrain(std::random_device{}());
+    remember();
     resetView();
     ShowWindow(m_window, SW_SHOWDEFAULT);
 }
@@ -347,14 +348,14 @@ LRESULT WindowsApp::handle(UINT message, WPARAM wParam, LPARAM lParam) {
         m_zoom = std::clamp(m_zoom * std::pow(0.9f, float(GET_WHEEL_DELTA_WPARAM(wParam)) / WHEEL_DELTA), 0.15f, 3.0f);
         return 0;
     case WM_KEYDOWN:
-        onKey(wParam);
+        onKey(wParam, lParam & (1 << 30));
         return 0;
     default:
         return DefWindowProcW(m_window, message, wParam, lParam);
     }
 }
 
-void WindowsApp::onKey(WPARAM key) {
+void WindowsApp::onKey(WPARAM key, bool repeated) {
     switch (key) {
     case VK_RIGHT: Hud::stepSide(m_width, m_depth, 1); act(Hud::Action::Changed); break;
     case VK_LEFT: Hud::stepSide(m_width, m_depth, -1); act(Hud::Action::Changed); break;
@@ -363,7 +364,12 @@ void WindowsApp::onKey(WPARAM key) {
     case VK_PRIOR: Hud::stepHeight(m_settings, 1); act(Hud::Action::Changed); break;
     case VK_NEXT: Hud::stepHeight(m_settings, -1); act(Hud::Action::Changed); break;
     case VK_SPACE:
-    case 'R': act(Hud::Action::Regrow); break;
+    case 'R':
+        if (!repeated) act(Hud::Action::Regrow);  // holding it down would only throw away terrains
+        break;
+    case 'Z':
+        if (GetKeyState(VK_CONTROL) < 0) act(Hud::Action::Undo);
+        break;
     case 'G': togglePage(Hud::Page::Generator); break;
     case 'L': togglePage(Hud::Page::Landmarks); break;
     case 'I': togglePage(Hud::Page::Glaciers); break;
@@ -379,6 +385,19 @@ void WindowsApp::act(Hud::Action action) {
     if (action == Hud::Action::Regrow) {
         m_terrain->reset();
         m_growing = m_heightsChanged = true;
+    } else if (action == Hud::Action::Undo) {
+        if (!m_history.canUndo() || m_hud.sliding()) return;
+        const History::Version& before = m_history.undo();
+        m_settings = before.settings;
+        if (m_width != before.width || m_depth != before.depth) {
+            m_width = before.width;
+            m_depth = before.depth;
+            newTerrain(before.seed);
+            m_growing = m_terrain->finishNoise();
+        } else {
+            m_growing = m_terrain->restore(m_settings, before.seed);
+        }
+        m_heightsChanged = true;
     } else if (action == Hud::Action::Changed) {
         if (m_width != m_terrain->width() || m_depth != m_terrain->depth()) {
             newTerrain(m_terrain->seed());
@@ -389,6 +408,7 @@ void WindowsApp::act(Hud::Action action) {
             m_heightsChanged = true;
         }
     }
+    if (action != Hud::Action::None && !m_hud.sliding()) remember();
 }
 
 void WindowsApp::newTerrain(unsigned seed) {
@@ -434,6 +454,7 @@ void WindowsApp::updateHud(double time) {
     model.terrain = m_terrain.get();
     model.width = &m_width;
     model.depth = &m_depth;
+    model.canUndo = m_history.canUndo();
     m_hud.layout(model);
 
     const XrPosef camera = cameraPose();

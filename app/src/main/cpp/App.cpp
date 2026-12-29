@@ -395,6 +395,7 @@ Hud::Model App::hudModel() {
     model.terrain = m_terrain.get();
     if (m_sceneMesh) model.wireframe = &m_showWireframe;
     model.canChooseSurface = m_sceneMesh != nullptr;
+    model.canUndo = m_history.canUndo();
     return model;
 }
 
@@ -409,6 +410,9 @@ void App::updateHud() {
     case Hud::Action::Regrow:
         regrow();
         break;
+    case Hud::Action::Undo:
+        undo();
+        break;
     case Hud::Action::ChooseSurface:
         chooseAnotherSurface();
         break;
@@ -416,6 +420,7 @@ void App::updateHud() {
         if (m_hud.sliding() && !m_terrain->appliesAtOnce(m_settings)) break;  // when the slider is let go
         m_growing = m_terrain->apply(m_settings);
         m_heightsChanged = true;
+        if (!m_hud.sliding()) remember();
         break;
     case Hud::Action::None:
         break;
@@ -736,6 +741,7 @@ void App::setTerrain(float width, float depth, const XrPosef& pose) {
     m_terrainRenderer->setTerrain(*m_terrain);
     m_terrainPose = pose;
     m_growing = true;
+    remember();
     updateOccluderBase();
     LOGI("Growing a %.2f x %.2f m terrain", width, depth);
 }
@@ -744,6 +750,16 @@ void App::regrow() {
     LOGI("Regenerating terrain");
     m_terrain->reset();
     m_growing = m_heightsChanged = true;  // some generators take a while to show anything new
+    remember();
+}
+
+// Goes back to the terrain from before the last change.
+void App::undo() {
+    LOGI("Undoing the last change");
+    const History::Version& before = m_history.undo();
+    m_settings = before.settings;
+    m_growing = m_terrain->restore(m_settings, before.seed);
+    m_heightsChanged = true;
 }
 
 void App::placeTerrain(const Placement& placement, XrTime displayTime) {

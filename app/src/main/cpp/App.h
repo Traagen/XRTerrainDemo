@@ -2,6 +2,7 @@
 #include "Common.h"
 #include "DepthSensor.h"
 #include "HandOccluder.h"
+#include "History.h"
 #include "Hud.h"
 #include "LiveDepth.h"
 #include "OverlayRenderer.h"
@@ -93,6 +94,8 @@ private:
     void placeTerrain(const Placement& placement, XrTime displayTime);
     void placeFloatingTerrain();
     void regrow();
+    void undo();
+    void remember() { m_history.record({m_settings, m_terrain->seed()}); }
     void chooseAnotherSurface();
     void setTerrain(float width, float depth, const XrPosef& pose);
     void updateSurfaces(XrTime displayTime);
@@ -153,6 +156,7 @@ private:
     bool m_growing = false;
     bool m_heightsChanged = false;
     GeneratorSettings m_settings;
+    History m_history;                   // also of terrains on other surfaces
     Hud m_hud;
     bool m_showWireframe = false;        // of the room, while there is a terrain
 

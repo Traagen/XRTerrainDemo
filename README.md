@@ -64,6 +64,7 @@ The program ends up in `windows\build\TerrainDemo.exe`. Close it before you buil
 | Up / Down | Change the depth |
 | Page Up / Page Down | Change the height |
 | R or Space | Grow a new terrain |
+| Ctrl+Z | Undo |
 | G | Show or hide the generator settings |
 | L | Show or hide the landmark settings |
 | I | Show or hide the glacier settings |
@@ -146,6 +147,10 @@ Read the app's log with:
 ```
 
 To compare the two ways of hiding the terrain behind real objects, `& $adb shell setprop debug.xrterrain.occlusion mesh` uses only the room mesh, and `both` adds the live depth sensor again.
+
+## Undo
+
+**Undo**, on every page of the panel, takes back the last change: a new terrain, a setting, or a press of **Defaults**. Press it again to go further back, up to 100 changes. The terrain grows again, exactly as it was. On the headset this also works after you choose another surface, which puts the earlier terrain on the new one.
 
 ## Generator settings
 

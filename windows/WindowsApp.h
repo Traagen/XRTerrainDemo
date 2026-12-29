@@ -1,5 +1,6 @@
 #pragma once
 #include <windows.h>
+#include "History.h"
 #include "Hud.h"
 #include "OverlayRenderer.h"
 #include "Terrain.h"
@@ -36,7 +37,7 @@ private:
 
     static LRESULT CALLBACK onMessage(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
     LRESULT handle(UINT message, WPARAM wParam, LPARAM lParam);
-    void onKey(WPARAM key);
+    void onKey(WPARAM key, bool repeated);
     void createWindow(HINSTANCE instance);
     void createSwapchain();
     void destroySwapchain();
@@ -45,6 +46,7 @@ private:
     void resetView();
     void togglePage(Hud::Page page);
     void act(Hud::Action action);
+    void remember() { m_history.record({m_settings, m_terrain->seed(), m_width, m_depth}); }
     void updateHud(double time);
     void buildOverlay();
     void renderFrame();
@@ -78,6 +80,7 @@ private:
     std::unique_ptr<OverlayRenderer> m_overlay;
     std::unique_ptr<Terrain> m_terrain;
     GeneratorSettings m_settings;
+    History m_history;
     float m_width = 1.2f, m_depth = 0.8f;
     bool m_growing = false, m_heightsChanged = false;
 

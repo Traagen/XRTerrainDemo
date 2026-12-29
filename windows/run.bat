@@ -23,7 +23,7 @@ exit /b 0
 :test
 "%TOOLS%\cmake.exe" --build "%OUT%" --target TerrainTests || goto failed
 "%OUT%\TerrainTests.exe"
-exit /b
+exit /b %errorlevel%
 
 :failed
 echo.

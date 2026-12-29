@@ -19,8 +19,9 @@ public:
         float* depth = nullptr;
         bool* wireframe = nullptr;
         bool canChooseSurface = false;
+        bool canUndo = false;
     };
-    enum class Action { None, Changed, Regrow, ChooseSurface };
+    enum class Action { None, Changed, Regrow, Undo, ChooseSurface };
 
     // Rebuilds the page. Call this first in every frame.
     void layout(const Model& model);
@@ -66,6 +67,7 @@ private:
         float width, height;
         std::string label;
         std::function<Action()> press;
+        bool enabled = true;
     };
     // One of several things to choose from. The list opens below its row, and covers what is there.
     struct Choice { float y; std::string label; bool chosen; std::function<void()> choose; };

@@ -20,7 +20,6 @@ using Change = std::function<void(Settings&)>;
 constexpr const char* kNames[] = {"Faults", "Noise", "Ridges", "Rivers", "Colonization", "Dunes"};
 constexpr unsigned kSeed = 11;
 constexpr float kWidth = 0.6f, kDepth = 0.45f;  // metres
-constexpr float kTolerance = 1e-6f;             // metres, because changing the height rounds
 constexpr int kAll = 1 << 30;
 
 struct Size { float width = kWidth, depth = kDepth; };
@@ -68,10 +67,10 @@ public:
         const Change everything = [&](Settings& s) { landmarks(s); glaciers(s); };
 
         speeds("speed", everything);
-        change("height", nothing, [](Settings& s) { s.height = 2; });
+        change("height", nothing, [](Settings& s) { s.height = 1.3f; });
         change("border", nothing, [](Settings& s) { s.border = 0.4f; });
         change("narrowest border", nothing, [](Settings& s) { s.border = 0.08f; });
-        change("height and border", nothing, [](Settings& s) { s.height = 0.5f; s.border = 0.4f; });
+        change("height and border", nothing, [](Settings& s) { s.height = 0.7f; s.border = 0.4f; });
         change("other generator", [&](Settings& s) { s.method = Method((int(s.method) + 1) % 6); }, nothing);
         if (sandy) {
             change("longer dunes", nothing, [](Settings& s) { s.duneAge = 0.5f; });
@@ -80,12 +79,12 @@ public:
             change("less rain", nothing, [](Settings& s) { s.erosion = 0.1f; });
             change("landmarks", nothing, landmarks);
             change("landmarks taken away", landmarks, nothing);
-            change("landmarks and height", landmarks, [](Settings& s) { s.height = 0.5f; });
+            change("landmarks and height", landmarks, [](Settings& s) { s.height = 0.7f; });
             change("glaciers", nothing, glaciers);
             change("glaciers taken away", glaciers, nothing);
-            change("glaciers, height and border", glaciers, [](Settings& s) { s.height = 0.5f; s.border = 0.4f; });
+            change("glaciers, height and border", glaciers, [](Settings& s) { s.height = 0.7f; s.border = 0.4f; });
             change("glaciers under landmarks", glaciers, everything);
-            change("everything taken away", everything, [](Settings& s) { s.height = 2; s.erosion = 0; });
+            change("everything taken away", everything, [](Settings& s) { s.height = 1.3f; s.erosion = 0; });
         }
         reset(everything);
         for (Size size : {Size{0.15f, 0.15f}, Size{0.15f, 1.0f}}) sound(size, everything);
@@ -104,28 +103,18 @@ private:
     void finish(const std::string& test, Terrain& terrain) {
         if (!grow(terrain)) fail(test, "never finished");
         const std::vector<float>& heights = terrain.heights();
-        if (!std::all_of(heights.begin(), heights.end(), [](float h) { return h >= -kTolerance && h < 10; })) fail(test, "impossible heights");
+        if (!std::all_of(heights.begin(), heights.end(), [](float h) { return h > -1e-6f && h < 10; })) fail(test, "impossible heights");
         if (terrain.maxHeight() < 0.001f) fail(test, "flat");
     }
 
-    void compare(const std::string& test, const Terrain& terrain, const Terrain& fresh, bool exactly, bool sameStones = true) {
-        Result a(terrain), b(fresh);
+    void compare(const std::string& test, const Terrain& terrain, const Terrain& fresh) {
+        const Result a(terrain), b(fresh);
         float most = 0;
         for (size_t i = 0; i < a.heights.size(); ++i) most = std::max(most, std::abs(a.heights[i] - b.heights[i]));
-        if (!(most <= (exactly ? 0 : kTolerance))) fail(test, "heights differ by up to " + std::to_string(most * 1000) + " mm");
-        // The marks are four values from 0 to 255 for each sample, which may round to the next one.
-        auto differs = [](const std::vector<uint32_t>& x, const std::vector<uint32_t>& y) {
-            for (size_t i = 0; i < x.size(); ++i)
-                for (int shift = 0; shift < 32; shift += 8)
-                    if (std::abs(int(x[i] >> shift & 0xff) - int(y[i] >> shift & 0xff)) > 1) return true;
-            return false;
-        };
-        if (!sameStones)
-            for (auto* marks : {&a.ground, &b.ground})
-                for (uint32_t& m : *marks) m &= 0xffffff;
-        if (differs(a.ground, b.ground)) fail(test, "the marks on the ground differ");
-        if (differs(a.landmarks, b.landmarks)) fail(test, "the marks of the landmarks differ");
-        if (differs(a.ice, b.ice)) fail(test, "the marks of the glaciers differ");
+        if (most != 0) fail(test, "heights differ by up to " + std::to_string(most * 1000) + " mm");
+        if (a.ground != b.ground) fail(test, "the marks on the ground differ");
+        if (a.landmarks != b.landmarks) fail(test, "the marks of the landmarks differ");
+        if (a.ice != b.ice) fail(test, "the marks of the glaciers differ");
     }
 
     void speeds(const std::string& test, const Change& settings) {
@@ -134,7 +123,7 @@ private:
         Terrain slow(kWidth, kDepth, slowly, kSeed), quick(kWidth, kDepth, with(settings), kSeed);
         finish(test, slow);
         finish(test, quick);
-        compare(test, slow, quick, true);
+        compare(test, slow, quick);
     }
 
     // Changing the settings, once finished or while growing, has to give the same as starting with them.
@@ -147,8 +136,7 @@ private:
             grow(terrain, changes);
             terrain.apply(with(after));
             finish(when, terrain);
-            // Rain that has already fallen keeps the stones that it loosened, though steeper cliffs would have more.
-            compare(when, terrain, fresh, false, with(before).height == with(after).height);
+            compare(when, terrain, fresh);
         }
     }
 
@@ -160,8 +148,15 @@ private:
         finish("reset", terrain);
         Terrain fresh(kWidth, kDepth, with(settings), terrain.seed());
         finish("reset", fresh);
-        compare("reset", terrain, fresh, true);
+        compare("reset", terrain, fresh);
         if (terrain.seed() == kSeed) fail("reset", "the seed stayed the same");
+
+        // Undoing brings back the same terrain, with its settings too.
+        Terrain first(kWidth, kDepth, m_usual, kSeed);
+        finish("restore", first);
+        terrain.restore(m_usual, kSeed);
+        finish("restore", terrain);
+        compare("restore", terrain, first);
     }
 
     void sound(Size size, const Change& settings) {

@@ -44,33 +44,39 @@ Terrain::Terrain(float widthMetres, float depthMetres, const GeneratorSettings& 
     : m_width(widthMetres), m_depth(depthMetres), m_sizeScale(std::min(widthMetres, depthMetres) / kUsualSide),
       m_columns(unsigned(std::lround(widthMetres / spacing(widthMetres, depthMetres))) + 1),
       m_rows(unsigned(std::lround(depthMetres / spacing(widthMetres, depthMetres))) + 1),
-      m_settings(settings), m_grown(size_t(m_columns) * m_rows, 0.0f), m_heights(m_grown), m_seed(seed) {
+      m_settings(settings), m_grown(size_t(m_columns) * m_rows, 0.0f), m_heights(m_grown), m_shown(m_grown), m_seed(seed) {
     makeUnevenness();
 }
 
 bool Terrain::update() {
     m_changed = growing();
     if (!m_changed) return false;
+    advance();
+    if (m_changed) show();
+    return true;
+}
+
+void Terrain::advance() {
     if (sandy()) {
         if (!m_dunes) m_dunes = std::make_unique<SandDunes>(m_columns, m_rows, SandDunes::Settings{m_settings.sand, m_settings.windDirection, m_settings.windSwing}, m_seed);
         const unsigned started = m_dunes->startedGusts(), wanted = stepCount(), speed = unsigned(m_settings.speed);
         // They only grow quickly at first.
         const unsigned gusts = started < wanted ? std::min(speed * SandDunes::kGustsAtOnce, wanted - started) : m_settings.keepBlowing ? speed : 0;
-        m_changed = m_dunes->update(m_grown, kDuneHeight * m_width / (m_columns - 1) * m_settings.height, gusts);
+        m_changed = m_dunes->update(m_grown, kDuneHeight * m_width / (m_columns - 1), gusts);
         m_iteration = m_dunes->gusts();
         if (m_changed) shapeBorder();
-        return true;
+        return;
     }
     if (m_iteration >= stepCount()) {
         if (building()) build();
         else if (freezing()) freeze();
         else erode();
-        return true;
+        return;
     }
     if (isNoise(m_settings)) {
         m_iteration = std::min(m_iteration + unsigned(m_settings.speed), stepCount());
         evaluateNoise();
-        return true;
+        return;
     }
     if (m_settings.method == GeneratorSettings::Method::Rivers) {
         const float unit = kUsualPeak * m_sizeScale;
@@ -78,10 +84,10 @@ bool Terrain::update() {
             const RiverErosion::Settings settings{m_settings.uplift, m_settings.rivers, m_settings.hardness, m_settings.riverValleys, m_settings.steepest};
             m_rivers = std::make_unique<RiverErosion>(m_columns, m_rows, m_width, m_depth, unit, settings, m_seed);
         }
-        m_changed = m_rivers->update(m_grown, unit * m_settings.height, stepCount(), unsigned(m_settings.speed));
+        m_changed = m_rivers->update(m_grown, unit, stepCount(), unsigned(m_settings.speed));
         m_iteration = m_rivers->steps();
         if (m_changed) shapeBorder();
-        return true;
+        return;
     }
     if (m_settings.method == GeneratorSettings::Method::Colonization) {
         const float unit = kUsualPeak * m_sizeScale;
@@ -89,12 +95,12 @@ bool Terrain::update() {
             const RidgeGrowth::Settings settings{unsigned(m_settings.summits), m_settings.ridgeSpacing, unsigned(m_settings.spurs), m_settings.cover, m_settings.winding, m_settings.ridgeSlope};
             m_ridges = std::make_unique<RidgeGrowth>(m_columns, m_rows, m_width, m_depth, unit, settings, m_seed);
         }
-        m_changed = m_ridges->update(m_grown, unit * m_settings.height, unsigned(m_settings.speed));
+        m_changed = m_ridges->update(m_grown, unit, unsigned(m_settings.speed));
         if (m_changed) {
             ++m_iteration;
             shapeBorder();
         }
-        return true;
+        return;
     }
     const auto start = std::chrono::steady_clock::now();
     for (int i = 0; i < int(m_settings.speed); ++i) {
@@ -103,7 +109,6 @@ bool Terrain::update() {
         addFaults();
     }
     shapeBorder();
-    return true;
 }
 
 unsigned Terrain::stepCount() const {
@@ -136,7 +141,7 @@ void Terrain::build() {
     if (!m_landmarks) {
         m_plain = m_grown;
         std::vector<float> heights = m_grown;
-        for (float& height : heights) height /= unit * m_settings.height;
+        for (float& height : heights) height /= unit;
         m_landmarks = std::make_unique<Landmarks>(std::move(heights), m_columns, m_rows, m_width, m_depth, unit, landmarks(m_settings), m_seed);
     }
     const auto start = std::chrono::steady_clock::now();
@@ -144,7 +149,7 @@ void Terrain::build() {
         if (i > 0 && std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count() > kFrameBudget) break;
         if (!m_landmarks->step()) break;
     }
-    m_landmarks->result(m_grown, unit * m_settings.height);
+    m_landmarks->result(m_grown, unit);
     shapeBorder();
 }
 
@@ -152,7 +157,7 @@ void Terrain::freeze() {
     if (!m_glaciers) {
         const GlacialErosion::Settings settings{m_settings.snowLine, m_settings.iceAge, m_settings.quarrying, m_settings.abrasion, m_settings.sliding, m_settings.moraines, m_settings.outwash, m_settings.keepIce};
         m_unfrozen = m_heights;
-        m_glaciers = std::make_unique<GlacialErosion>(m_heights, m_columns, m_rows, m_width, m_depth, kUsualPeak * m_sizeScale * m_settings.height, settings);
+        m_glaciers = std::make_unique<GlacialErosion>(m_heights, m_columns, m_rows, m_width, m_depth, kUsualPeak * m_sizeScale, settings);
     }
     m_changed = m_glaciers->update(m_heights);
 }
@@ -160,7 +165,7 @@ void Terrain::freeze() {
 void Terrain::erode() {
     if (!m_erosion) {
         m_uneroded = m_heights;
-        m_erosion = std::make_unique<Erosion>(m_columns, m_rows, m_width / (m_columns - 1), kUsualPeak * m_sizeScale * m_settings.height, m_seed);
+        m_erosion = std::make_unique<Erosion>(m_columns, m_rows, m_width / (m_columns - 1), kUsualPeak * m_sizeScale, m_seed);
         std::vector<uint8_t> covered(m_heights.size(), 0);
         if (m_glaciers) {
             std::vector<uint32_t> ice;
@@ -201,7 +206,7 @@ void Terrain::addFaults() {
     // Every step has its own random numbers, so that it keeps them when a setting changes how many are used.
     std::seed_seq seed{m_seed, m_iteration};
     m_random.seed(seed);
-    iterateFaultFormation(kAmplitude * m_sizeScale * m_settings.height);
+    iterateFaultFormation(kAmplitude * m_sizeScale);
     smooth(m_settings.smoothing);
     ++m_iteration;
 }
@@ -212,9 +217,23 @@ void Terrain::reset() {
     restart();
 }
 
+bool Terrain::restore(const GeneratorSettings& settings, unsigned seed) {
+    if (seed == m_seed) return apply(settings);
+    m_seed = seed;
+    m_settings = settings;
+    makeUnevenness();
+    restart();
+    return finishNoise();
+}
+
+void Terrain::show() {
+    for (size_t i = 0; i < m_heights.size(); ++i) m_shown[i] = m_heights[i] * m_settings.height;
+}
+
 void Terrain::restart() {
     std::fill(m_grown.begin(), m_grown.end(), 0.0f);
     std::fill(m_heights.begin(), m_heights.end(), 0.0f);
+    show();
     m_iteration = 0;
     m_erosion.reset();
     m_rain = 0;
@@ -244,7 +263,7 @@ void Terrain::evaluateNoise() {
     const float progress = float(m_iteration) / kNoiseSteps;
     m_noise(progress, m_grown);
     // Rises from the ground at first, because the noise starts out flat but halfway up.
-    const float peak = kUsualPeak * m_sizeScale * m_settings.height * std::min(progress * 3, 1.0f);
+    const float peak = kUsualPeak * m_sizeScale * std::min(progress * 3, 1.0f);
     const float valleys = m_settings.method == GeneratorSettings::Method::Noise ? m_settings.valleys : m_settings.ridgeValleys;
     for (float& height : m_grown) height = peak * std::pow(std::clamp((height - m_noiseLow) / (m_noiseHigh - m_noiseLow), 0.0f, 1.0f), valleys);
     shapeBorder();
@@ -274,7 +293,7 @@ void Terrain::shapeBorder() {
         for (unsigned x = 0; x < w; ++x) average(x, w, int(h));
     }
     auto smooth = [](float t) { t = std::min(t, 1.0f); return t * t * (3 - 2 * t); };
-    const float high = kUsualPeak * m_sizeScale * m_settings.height * 0.65f;
+    const float high = kUsualPeak * m_sizeScale * 0.65f;
     for (unsigned y = 0; y < h; ++y)
         for (unsigned x = 0; x < w; ++x) {
             const size_t i = size_t(y) * w + x;
@@ -295,7 +314,7 @@ void Terrain::makeUnevenness() {
     for (int size = 0; size < 3; ++size, strength /= 2, cell /= 2) addBumps(m_uneven, m_columns, m_rows, cell, strength, random);
 }
 
-// The whole process is proportional to the height, so scaling the result is the same as growing again.
+// The height only matters for what is shown.
 bool Terrain::needsRestart(const GeneratorSettings& settings) const {
     GeneratorSettings before = m_settings;
     before.height = settings.height;
@@ -341,13 +360,13 @@ bool Terrain::finishNoise() {
         undoLandmarks();
         m_iteration = kNoiseSteps;
         evaluateNoise();
+        show();
     }
     return growing();
 }
 
 bool Terrain::apply(const GeneratorSettings& settings) {
     const bool restarts = needsRestart(settings), atOnce = appliesAtOnce(settings);
-    const float scale = settings.height / m_settings.height;
     if (restarts && atOnce) {
         auto choices = [](const GeneratorSettings& s) { return std::tuple(s.slope, s.features, s.ranges, s.sharpness, s.roughness, s.bend); };
         if (choices(settings) != choices(m_settings)) m_noise = nullptr;
@@ -357,21 +376,12 @@ bool Terrain::apply(const GeneratorSettings& settings) {
     const bool rebuilds = landmarks(settings) != landmarks(m_settings), refreezes = changesGlaciers(settings), reshapes = settings.border != m_settings.border;
     m_settings = settings;
     if (!restarts) {
-        // First, because shaping the border again needs heights that match the settings.
-        if (scale != 1) {
-            for (float& h : m_grown) h *= scale;
-            for (float& h : m_plain) h *= scale;
-            for (float& h : m_heights) h *= scale;
-            for (float& h : m_uneroded) h *= scale;
-            for (float& h : m_unfrozen) h *= scale;
-            if (m_erosion) m_erosion->rescale(scale);
-            if (m_glaciers) m_glaciers->rescale(scale);
-        }
         // More rain can simply follow, but it can't be taken back, nor can anything that comes before it change.
         if (rebuilds || m_iteration < stepCount()) undoLandmarks();
         else if (refreezes || reshapes) undoErosion();
         else if (m_rain > rainCount()) undoRain();
         if (reshapes) shapeBorder();
+        show();
     } else {
         restart();
     }
@@ -400,12 +410,12 @@ void Terrain::describeIce(std::vector<uint32_t>& texels) const {
     else texels.assign(m_heights.size(), 0);
 }
 
-float Terrain::maxHeight() const { return *std::max_element(m_heights.begin(), m_heights.end()); }
+float Terrain::maxHeight() const { return *std::max_element(m_shown.begin(), m_shown.end()); }
 
 float Terrain::heightAt(float x, float y) const {
     const long column = std::lround(x / m_width * (m_columns - 1)), row = std::lround(y / m_depth * (m_rows - 1));
     if (column < 0 || row < 0 || column >= long(m_columns) || row >= long(m_rows)) return 0;
-    return m_heights[size_t(row) * m_columns + size_t(column)];
+    return m_shown[size_t(row) * m_columns + size_t(column)];
 }
 
 // Each fault starts on its parent's line and runs until it meets the border or an older fault.
