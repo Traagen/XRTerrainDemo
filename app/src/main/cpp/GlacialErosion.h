@@ -21,14 +21,14 @@ public:
 
     // The unit is the usual height of the highest peak, in the same measure as the heights and the size.
     GlacialErosion(const std::vector<float>& heights, unsigned columns, unsigned rows, float width, float depth, float unit, const Settings& settings);
-    ~GlacialErosion() { m_stop = true; }  // waits for the current step
+    ~GlacialErosion();  // waits for the current step
     GlacialErosion(const GlacialErosion&) = delete;
     GlacialErosion& operator=(const GlacialErosion&) = delete;
 
     // Only changes the measure of the heights.
     void rescale(float factor) { m_scale *= factor; }
-    // Writes the heights of the ground, with the ice on top, if there is something new, and starts to work on what
-    // comes next. The border stays as it is. Returns whether the heights changed. The end result doesn't depend on
+    // Writes the heights of the ground, with the ice on top, if there is something new. The first call starts the
+    // work. The border stays as it is. Returns whether the heights changed. The end result doesn't depend on
     // how often this is called.
     bool update(std::vector<float>& heights);
     bool finished() const { return m_finished; }
@@ -50,6 +50,7 @@ private:
     void weather(float years);
     void deposit(float years);
     void runMeltwater();
+    void work();
     bool step();  // of up to a few months. Returns false once the ice age is over
     void describeResult();
 
@@ -75,8 +76,12 @@ private:
     std::vector<float> m_ground, m_detail, m_worn, m_ice, m_load, m_loose, m_partly;  // fine, and in metres of the model
     std::vector<float> m_result;
     std::vector<uint32_t> m_resultMarks;
+    bool m_isLast = false;
 
-    // Only these are used outside of the job while it runs.
+    // The job writes the result, its marks and whether it is the last only while this is false, and update reads
+    // them only while it is true.
+    std::atomic<bool> m_ready = false;
+    // Apart from those, only these are used outside of the job while it runs.
     std::vector<uint32_t> m_marks;
     bool m_finished = false;
     std::atomic<bool> m_stop = false;

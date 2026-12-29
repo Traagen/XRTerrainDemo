@@ -7,7 +7,7 @@
 #include <utility>
 
 namespace {
-constexpr float kJobTime = 0.012f;     // seconds, for about one new result each frame
+constexpr float kResultEvery = 0.012f; // seconds, for about one new result each frame
 // The model's measures, in metres. Together they make the usual terrain as steep in the model as it looks.
 constexpr float kShortSide = 15000, kUsualPeak = 2571;
 constexpr float kCellsAcross = 60, kMostCells = 8000;
@@ -93,6 +93,12 @@ GlacialErosion::GlacialErosion(const std::vector<float>& heights, unsigned colum
     m_flowSettings.abrasion *= settings.abrasion;
 }
 
+GlacialErosion::~GlacialErosion() {
+    m_stop = true;
+    m_ready = false;  // in case the job waits for this
+    m_ready.notify_one();
+}
+
 std::vector<GlacialErosion::Blend> GlacialErosion::blends(unsigned fine, int coarse) {
     std::vector<Blend> result(fine);
     for (unsigned i = 0; i < fine; ++i) {
@@ -150,23 +156,33 @@ float GlacialErosion::snowLine() const {
 }
 
 bool GlacialErosion::update(std::vector<float>& heights) {
-    bool changed = false;
-    if (m_job.valid()) {
-        if (m_job.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
-        m_job.get();
-        for (unsigned y = 1; y + 1 < m_rows; ++y)
-            for (size_t i = size_t(y) * m_columns + 1; i + 1 < size_t(y + 1) * m_columns; ++i) heights[i] = m_result[i] * m_scale;
-        std::swap(m_marks, m_resultMarks);
-        m_finished = m_over;
-        changed = true;
+    if (m_finished) return false;
+    if (!m_job.valid()) m_job = std::async(std::launch::async, [this] { work(); });
+    if (!m_ready) return false;
+    for (unsigned y = 1; y + 1 < m_rows; ++y)
+        for (size_t i = size_t(y) * m_columns + 1; i + 1 < size_t(y + 1) * m_columns; ++i) heights[i] = m_result[i] * m_scale;
+    std::swap(m_marks, m_resultMarks);
+    m_finished = m_isLast;
+    m_ready = false;
+    m_ready.notify_one();
+    return true;
+}
+
+// Goes through the whole ice age without waiting for anyone, and shows how far it is whenever the last result was taken.
+void GlacialErosion::work() {
+    using Clock = std::chrono::steady_clock;
+    auto last = Clock::now();
+    while (!m_stop) {
+        const bool more = step();
+        if (more && (m_ready || std::chrono::duration<float>(Clock::now() - last).count() < kResultEvery)) continue;
+        while (m_ready && !m_stop) m_ready.wait(true);  // only the last result has to be seen
+        if (m_stop) return;
+        describeResult();
+        m_isLast = !more;
+        m_ready = true;
+        if (!more) return;
+        last = Clock::now();
     }
-    if (!m_finished)
-        m_job = std::async(std::launch::async, [this] {
-            const auto start = std::chrono::steady_clock::now();
-            while (!m_stop && step() && std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count() < kJobTime) {}
-            if (!m_stop) describeResult();
-        });
-    return changed;
 }
 
 bool GlacialErosion::step() {
