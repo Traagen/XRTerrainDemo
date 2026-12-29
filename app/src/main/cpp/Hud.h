@@ -1,6 +1,6 @@
 #pragma once
 #include "OverlayRenderer.h"
-#include "Terrain.h"
+#include "GrowingTerrain.h"
 #include <cmath>
 #include <functional>
 #include <optional>
@@ -14,7 +14,7 @@ public:
     // What the panel shows and changes. Null controls are left out.
     struct Model {
         GeneratorSettings* settings = nullptr;
-        const Terrain* terrain = nullptr;
+        const GrowingTerrain* terrain = nullptr;
         float* width = nullptr;
         float* depth = nullptr;
         bool* wireframe = nullptr;

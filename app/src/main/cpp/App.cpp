@@ -422,10 +422,12 @@ void App::updateHud() {
         chooseAnotherSurface();
         break;
     case Hud::Action::Changed:
-        if (m_hud.sliding() && !m_terrain->appliesAtOnce(m_settings)) break;  // when the slider is let go
-        m_growing = m_terrain->apply(m_settings);
-        m_heightsChanged = true;
-        if (!m_hud.sliding()) remember();
+        if (m_hud.sliding()) {
+            m_terrain->follow(m_settings);
+        } else {
+            m_terrain->apply(m_settings);
+            remember();
+        }
         break;
     case Hud::Action::None:
         break;
@@ -560,7 +562,7 @@ App::Aim App::findTarget(const Hand& hand, XrTime displayTime) const {
         const Mat4 toTerrain = rigidInverse(terrainToWorld());
         const XrVector3f origin = transformPoint(toTerrain, aim.origin), direction = transformDirection(toTerrain, forward);
         const float o[3] = {origin.x, origin.y, origin.z}, d[3] = {direction.x, direction.y, direction.z};
-        const float high[3] = {m_terrain->width() + kAimMargin, m_terrain->depth() + kAimMargin, m_terrain->maxHeight() + kAimMargin};
+        const float high[3] = {m_terrain->width() + kAimMargin, m_terrain->depth() + kAimMargin, m_terrain->maps().highest + kAimMargin};
         float enter = 0, leave = INFINITY;
         for (int axis = 0; axis < 3; ++axis) {
             if (std::abs(d[axis]) < 1e-6f) {
@@ -742,10 +744,9 @@ void App::updateAnchor(XrTime displayTime) {
 }
 
 void App::setTerrain(float width, float depth, const XrPosef& pose) {
-    m_terrain = std::make_unique<Terrain>(width, depth, m_settings);
+    m_terrain = std::make_unique<GrowingTerrain>(width, depth, m_settings);
     m_terrainRenderer->setTerrain(*m_terrain);
     m_terrainPose = pose;
-    m_growing = true;
     remember();
     if (!std::exchange(m_explained, true)) m_explainUntil = now() + kExplainTime;
     updateOccluderBase();
@@ -755,7 +756,6 @@ void App::setTerrain(float width, float depth, const XrPosef& pose) {
 void App::regrow() {
     LOGI("Regenerating terrain");
     m_terrain->reset();
-    m_growing = m_heightsChanged = true;  // some generators take a while to show anything new
     remember();
 }
 
@@ -764,8 +764,7 @@ void App::undo() {
     LOGI("Undoing the last change");
     const History::Version& before = m_history.undo();
     m_settings = before.settings;
-    m_growing = m_terrain->restore(m_settings, before.seed);
-    m_heightsChanged = true;
+    m_terrain->restore(m_settings, before.seed);
 }
 
 void App::placeTerrain(const Placement& placement, XrTime displayTime) {
@@ -790,7 +789,6 @@ void App::chooseAnotherSurface() {
     m_hud.leave();
     m_showWireframe = false;
     m_liveDepth->clear();
-    m_growing = false;
     updateOccluderBase();
     if (m_terrainAnchor) XR_CHECK(xrDestroySpace(m_terrainAnchor));
     m_terrainAnchor = XR_NULL_HANDLE;
@@ -949,12 +947,7 @@ bool App::renderViews(XrTime displayTime, std::array<XrCompositionLayerProjectio
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     VK_CHECK(vkBeginCommandBuffer(frame.cmd, &begin));
 
-    if (m_growing) {
-        m_growing = m_terrain->update();
-        if (!m_growing) LOGI("Terrain finished, highest point %.3f m", m_terrain->maxHeight());
-        m_heightsChanged |= m_terrain->changed();
-    }
-    if (m_terrain && std::exchange(m_heightsChanged, false)) m_terrainRenderer->upload(frame.cmd, m_frameIndex, *m_terrain);
+    if (m_terrain && m_terrain->update()) m_terrainRenderer->upload(frame.cmd, m_frameIndex, *m_terrain);
 
     std::array<Mat4, 2> viewProjection;
     for (uint32_t eye = 0; eye < 2; ++eye) {

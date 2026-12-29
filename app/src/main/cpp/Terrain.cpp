@@ -222,19 +222,19 @@ void Terrain::addFaults() {
     ++m_iteration;
 }
 
-void Terrain::reset() {
-    m_seed = std::random_device{}();
+void Terrain::reset(unsigned seed) {
+    m_seed = seed;
     makeUnevenness();
     restart();
 }
 
-bool Terrain::restore(const GeneratorSettings& settings, unsigned seed) {
+void Terrain::restore(const GeneratorSettings& settings, unsigned seed) {
     if (seed == m_seed) return apply(settings);
     m_seed = seed;
     m_settings = settings;
     makeUnevenness();
     restart();
-    return finishNoise();
+    finishNoise();
 }
 
 void Terrain::show() {
@@ -366,17 +366,15 @@ bool Terrain::appliesAtOnce(const GeneratorSettings& settings) const {
     return isNoise(settings) && settings.method == m_settings.method;
 }
 
-bool Terrain::finishNoise() {
-    if (isNoise(m_settings)) {
-        undoLandmarks();
-        m_iteration = kNoiseSteps;
-        evaluateNoise();
-        show();
-    }
-    return growing();
+void Terrain::finishNoise() {
+    if (!isNoise(m_settings)) return;
+    undoLandmarks();
+    m_iteration = kNoiseSteps;
+    evaluateNoise();
+    show();
 }
 
-bool Terrain::apply(const GeneratorSettings& settings) {
+void Terrain::apply(const GeneratorSettings& settings) {
     const bool restarts = needsRestart(settings), atOnce = appliesAtOnce(settings);
     if (restarts && atOnce) {
         auto choices = [](const GeneratorSettings& s) { return std::tuple(s.slope, s.features, s.ranges, s.sharpness, s.roughness, s.bend); };
@@ -396,7 +394,6 @@ bool Terrain::apply(const GeneratorSettings& settings) {
     } else {
         restart();
     }
-    return growing();
 }
 
 void Terrain::describeGround(std::vector<uint32_t>& texels) const {
@@ -419,14 +416,6 @@ void Terrain::describeLandmarks(std::vector<uint32_t>& texels) const {
 void Terrain::describeIce(std::vector<uint32_t>& texels) const {
     if (m_glaciers) m_glaciers->describe(texels);
     else texels.assign(m_heights.size(), 0);
-}
-
-float Terrain::maxHeight() const { return *std::max_element(m_shown.begin(), m_shown.end()); }
-
-float Terrain::heightAt(float x, float y) const {
-    const long column = std::lround(x / m_width * (m_columns - 1)), row = std::lround(y / m_depth * (m_rows - 1));
-    if (column < 0 || row < 0 || column >= long(m_columns) || row >= long(m_rows)) return 0;
-    return m_shown[size_t(row) * m_columns + size_t(column)];
 }
 
 // Each fault starts on its parent's line and runs until it meets the border or an older fault.

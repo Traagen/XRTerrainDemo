@@ -53,7 +53,7 @@ void barrier(VkCommandBuffer cmd, VkImage image, VkImageSubresourceRange range, 
 
 }
 
-Mat4 terrainToWorld(const XrPosef& pose, const Terrain& terrain) {
+Mat4 terrainToWorld(const XrPosef& pose, const GrowingTerrain& terrain) {
     Mat4 m;
     m.m[5] = 0; m.m[6] = -1;
     m.m[9] = 1; m.m[10] = 0;
@@ -95,7 +95,7 @@ void TerrainRenderer::destroyTerrain() {
     m_vk.destroy(m_indices);
 }
 
-void TerrainRenderer::setTerrain(const Terrain& terrain) {
+void TerrainRenderer::setTerrain(const GrowingTerrain& terrain) {
     VK_CHECK(vkQueueWaitIdle(m_vk.queue));  // earlier frames may still be drawing the old one
     destroyTerrain();
     createGrid(terrain);
@@ -121,7 +121,7 @@ void TerrainRenderer::bindImage(uint32_t binding, VkSampler sampler, VkImageView
     }
 }
 
-void TerrainRenderer::createGrid(const Terrain& t) {
+void TerrainRenderer::createGrid(const GrowingTerrain& t) {
     const uint32_t w = t.columns(), h = t.rows();
     m_vertices = m_vk.createMappedBuffer(sizeof(Vertex) * w * h, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
     auto* v = static_cast<Vertex*>(m_vertices.mapped);
@@ -143,7 +143,7 @@ void TerrainRenderer::createGrid(const Terrain& t) {
             }
 }
 
-void TerrainRenderer::createMaps(const Terrain& t) {
+void TerrainRenderer::createMaps(const GrowingTerrain& t) {
     ImageDesc desc{VK_FORMAT_R32_SFLOAT, t.columns(), t.rows()};
     desc.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     m_heightmap = m_vk.createImage(desc);
@@ -152,23 +152,21 @@ void TerrainRenderer::createMaps(const Terrain& t) {
     m_ground = m_vk.createImage(desc);
     m_ice = m_vk.createImage(desc);
     m_landmarks = m_vk.createImage(desc);
-    for (auto& b : m_staging) b = m_vk.createMappedBuffer(t.heights().size() * (sizeof(float) + 4 * sizeof(uint32_t)), VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+    for (auto& b : m_staging) b = m_vk.createMappedBuffer(t.maps().heights.size() * (sizeof(float) + 4 * sizeof(uint32_t)), VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
     m_vk.submitAndWait([&](VkCommandBuffer cmd) { upload(cmd, 0, t); });
 }
 
-void TerrainRenderer::upload(VkCommandBuffer cmd, uint32_t frame, const Terrain& t) {
-    const float direction = t.windDirection() * 3.14159265f / 180;
+void TerrainRenderer::upload(VkCommandBuffer cmd, uint32_t frame, const GrowingTerrain& t) {
+    const GrowingTerrain::Maps& maps = t.maps();
+    const float direction = maps.windDirection * 3.14159265f / 180;
     m_wind[0] = std::cos(direction);
     m_wind[1] = std::sin(direction);
-    m_sandy = t.sandy() ? 1.0f : 0.0f;
-    m_lighting.bake(t, m_lightTexels);
-    t.describeGround(m_groundTexels);
-    t.describeIce(m_iceTexels);
-    t.describeLandmarks(m_landmarkTexels);
+    m_sandy = maps.sandy ? 1.0f : 0.0f;
     auto* staging = static_cast<uint8_t*>(m_staging[frame].mapped);
     VkDeviceSize offset = 0;
-    auto replace = [&](const Image& image, const void* texels, VkDeviceSize size) {
-        memcpy(staging + offset, texels, size);
+    auto replace = [&](const Image& image, const auto& texels) {
+        const VkDeviceSize size = texels.size() * sizeof(texels[0]);
+        memcpy(staging + offset, texels.data(), size);
         const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         const VkPipelineStageFlags shaders = VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
         // The whole image is replaced, so its old contents can be discarded.
@@ -183,11 +181,11 @@ void TerrainRenderer::upload(VkCommandBuffer cmd, uint32_t frame, const Terrain&
                 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, shaders, VK_ACCESS_SHADER_READ_BIT);
         offset += size;
     };
-    replace(m_heightmap, t.heights().data(), t.heights().size() * sizeof(float));
-    replace(m_light, m_lightTexels.data(), m_lightTexels.size() * sizeof(uint32_t));
-    replace(m_ground, m_groundTexels.data(), m_groundTexels.size() * sizeof(uint32_t));
-    replace(m_ice, m_iceTexels.data(), m_iceTexels.size() * sizeof(uint32_t));
-    replace(m_landmarks, m_landmarkTexels.data(), m_landmarkTexels.size() * sizeof(uint32_t));
+    replace(m_heightmap, maps.heights);
+    replace(m_light, maps.light);
+    replace(m_ground, maps.ground);
+    replace(m_ice, maps.ice);
+    replace(m_landmarks, maps.landmarks);
 }
 
 // Copies a compressed texture array to the GPU. tools/pack_materials.py describes the format.

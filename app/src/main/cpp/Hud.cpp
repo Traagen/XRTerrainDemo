@@ -185,7 +185,7 @@ void Hud::layout(const Model& model) {
         m_texts.push_back({{right, y}, kSmallText, 1, stage->name + (stage->done ? print(", %.0f%%", *stage->done * 100) : "..."), kLight});
     else if (model.terrain)
         m_texts.push_back({{right, y}, kSmallText, 1, print("%.2f \u00d7 %.2f m, %.0f cm high", model.terrain->width(), model.terrain->depth(),
-                                                            model.terrain->maxHeight() * 100), kDim});
+                                                            model.terrain->maps().highest * 100), kDim});
     y -= 0.012f;
 
     const float third = (inner - 2 * kGap) / 3;

@@ -1,6 +1,6 @@
 // Checks that a terrain depends on nothing but its size, seed and settings: not on how fast it grew, nor on what
 // the settings were before. "run.bat test" builds and runs it.
-#include "Terrain.h"
+#include "GrowingTerrain.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -90,6 +90,7 @@ public:
             change("everything taken away", everything, [](Settings& s) { s.height = 1.3f; s.erosion = 0; });
         }
         reset(everything);
+        background(everything);
         for (Size size : {Size{0.15f, 0.15f}, Size{0.15f, 1.0f}}) sound(size, everything);
         return m_failures;
     }
@@ -107,7 +108,7 @@ private:
         if (!grow(terrain)) fail(test, "never finished, or had impossible progress");
         const std::vector<float>& heights = terrain.heights();
         if (!std::all_of(heights.begin(), heights.end(), [](float h) { return h > -1e-6f && h < 10; })) fail(test, "impossible heights");
-        if (terrain.maxHeight() < 0.001f) fail(test, "flat");
+        if (*std::max_element(heights.begin(), heights.end()) < 0.001f) fail(test, "flat");
     }
 
     void compare(const std::string& test, const Terrain& terrain, const Terrain& fresh) {
@@ -143,16 +144,49 @@ private:
         }
     }
 
+    // In the background, changes can come at any time, and the terrain has to end up like one that had the last ones
+    // from the start.
+    void background(const Change& settings) {
+        const Settings taller = with([](Settings& s) { s.height = 1.3f; }), last = with(settings);
+        Terrain fresh(kWidth, kDepth, last, kSeed);
+        finish("background", fresh);
+        const Result expected(fresh);
+        std::vector<uint32_t> light;
+        TerrainLighting().bake(fresh, light);
+
+        GrowingTerrain terrain(kWidth, kDepth, m_usual, kSeed);
+        auto run = [&](int frames) {
+            for (; frames > 0; --frames, std::this_thread::sleep_for(std::chrono::milliseconds(1))) terrain.update();
+        };
+        auto right = [&] {
+            const GrowingTerrain::Maps& maps = terrain.maps();
+            return !terrain.stage() && maps.heights == expected.heights && maps.light == light && maps.ground == expected.ground &&
+                   maps.landmarks == expected.landmarks && maps.ice == expected.ice;
+        };
+        run(20);
+        terrain.follow(taller);
+        run(3);
+        terrain.reset();
+        if (terrain.seed() == kSeed) fail("background", "the seed stayed the same");
+        run(5);
+        terrain.restore(taller, kSeed);
+        terrain.follow(with([](Settings& s) { s.border = 0.4f; }));
+        terrain.apply(last);
+        const auto end = std::chrono::steady_clock::now() + std::chrono::minutes(1);
+        while (!right() && std::chrono::steady_clock::now() < end) run(1);
+        run(50);
+        if (!right()) fail("background", "differs from a terrain that had these settings from the start");
+    }
+
     // Growing again gives another terrain, which its new seed describes completely.
     void reset(const Change& settings) {
         Terrain terrain(kWidth, kDepth, with(settings), kSeed);
         grow(terrain, 5);
-        terrain.reset();
+        terrain.reset(kSeed + 1);
         finish("reset", terrain);
-        Terrain fresh(kWidth, kDepth, with(settings), terrain.seed());
+        Terrain fresh(kWidth, kDepth, with(settings), kSeed + 1);
         finish("reset", fresh);
         compare("reset", terrain, fresh);
-        if (terrain.seed() == kSeed) fail("reset", "the seed stayed the same");
 
         // Undoing brings back the same terrain, with its settings too.
         Terrain first(kWidth, kDepth, m_usual, kSeed);

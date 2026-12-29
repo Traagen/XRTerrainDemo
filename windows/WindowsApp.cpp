@@ -384,7 +384,6 @@ void WindowsApp::togglePage(Hud::Page page) { m_hud.show(m_hud.page() == page ? 
 void WindowsApp::act(Hud::Action action) {
     if (action == Hud::Action::Regrow) {
         m_terrain->reset();
-        m_growing = m_heightsChanged = true;
     } else if (action == Hud::Action::Undo) {
         if (!m_history.canUndo() || m_hud.sliding()) return;
         const History::Version& before = m_history.undo();
@@ -392,29 +391,25 @@ void WindowsApp::act(Hud::Action action) {
         if (m_width != before.width || m_depth != before.depth) {
             m_width = before.width;
             m_depth = before.depth;
-            newTerrain(before.seed);
-            m_growing = m_terrain->finishNoise();
+            newTerrain(before.seed, true);
         } else {
-            m_growing = m_terrain->restore(m_settings, before.seed);
+            m_terrain->restore(m_settings, before.seed);
         }
-        m_heightsChanged = true;
     } else if (action == Hud::Action::Changed) {
         if (m_width != m_terrain->width() || m_depth != m_terrain->depth()) {
-            newTerrain(m_terrain->seed());
-            m_growing = m_terrain->finishNoise();
-            m_heightsChanged = true;
-        } else if (!m_hud.sliding() || m_terrain->appliesAtOnce(m_settings)) {  // otherwise when the slider is let go
-            m_growing = m_terrain->apply(m_settings);
-            m_heightsChanged = true;
+            newTerrain(m_terrain->seed(), true);
+        } else if (m_hud.sliding()) {
+            m_terrain->follow(m_settings);
+        } else {
+            m_terrain->apply(m_settings);
         }
     }
     if (action != Hud::Action::None && !m_hud.sliding()) remember();
 }
 
-void WindowsApp::newTerrain(unsigned seed) {
-    m_terrain = std::make_unique<Terrain>(m_width, m_depth, m_settings, seed);
+void WindowsApp::newTerrain(unsigned seed, bool finishNoise) {
+    m_terrain = std::make_unique<GrowingTerrain>(m_width, m_depth, m_settings, seed, finishNoise);
     m_terrainRenderer->setTerrain(*m_terrain);
-    m_growing = true;
 }
 
 void WindowsApp::resetView() {
@@ -533,12 +528,7 @@ void WindowsApp::renderFrame() {
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     VK_CHECK(vkBeginCommandBuffer(frame.cmd, &begin));
-    if (m_growing) {
-        m_growing = m_terrain->update();
-        m_heightsChanged |= m_terrain->changed();
-        if (!m_growing) LOGI("Finished %.2f x %.2f m, highest point %.3f m", m_width, m_depth, m_terrain->maxHeight());
-    }
-    if (std::exchange(m_heightsChanged, false)) m_terrainRenderer->upload(frame.cmd, m_frameIndex, *m_terrain);
+    if (m_terrain->update()) m_terrainRenderer->upload(frame.cmd, m_frameIndex, *m_terrain);
 
     VkClearValue clear[2]{};
     memcpy(clear[0].color.float32, kBackground, sizeof(kBackground));

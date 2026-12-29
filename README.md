@@ -243,7 +243,7 @@ The model treats the terrain as a mountain range 15 km across. Real ice ages tak
 | `tests` | Checks that a terrain depends on nothing but its size, seed and settings, for every generator |
 | `tools/pack_materials.py` | Makes the material files from the original scans |
 
-The terrain is in `Terrain`, `SpectralNoise`, `RidgedNoise`, `RiverErosion`, `RidgeGrowth`, `SandDunes`, `Landmarks`, `GlacialErosion`, `IceFlow`, `Erosion` and `TerrainLighting`, its drawing in `TerrainRenderer`, and the control panel in `Hud`.
+The terrain is in `Terrain`, `SpectralNoise`, `RidgedNoise`, `RiverErosion`, `RidgeGrowth`, `SandDunes`, `Landmarks`, `GlacialErosion`, `IceFlow`, `Erosion` and `TerrainLighting`. `GrowingTerrain` runs all of these in the background, a step for each frame. The drawing is in `TerrainRenderer`, and the control panel is in `Hud`.
 
 New files go into `sources.cmake` if both versions use them, and otherwise into the `CMakeLists.txt` of one.
 

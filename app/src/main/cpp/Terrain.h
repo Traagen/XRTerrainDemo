@@ -82,7 +82,7 @@ class Terrain {
 public:
     static constexpr float kMinSide = 0.15f, kMaxArea = 8.0f;  // metres and square metres
 
-    Terrain(float widthMetres, float depthMetres, const GeneratorSettings& settings, unsigned seed = std::random_device{}());
+    Terrain(float widthMetres, float depthMetres, const GeneratorSettings& settings, unsigned seed);
 
     // Runs the next steps. Returns false once the terrain is finished, which dunes may never be.
     bool update();
@@ -95,17 +95,17 @@ public:
     // Whether the last update changed the heights. It may have to wait for work in the background.
     bool changed() const { return m_changed; }
     // Flattens the terrain so that it grows again, with a different shape.
-    void reset();
+    void reset(unsigned seed);
     // Rescales the terrain if only its height changed, and reshapes noise at once. Otherwise it
     // grows again, though other glaciers only need to start over from the shape. The random numbers stay the same, so that the effect of a setting can be
-    // compared. Returns whether it is growing.
-    bool apply(const GeneratorSettings& settings);
-    // Brings back a terrain that had this seed. Returns whether it is growing.
-    bool restore(const GeneratorSettings& settings, unsigned seed);
+    // compared.
+    void apply(const GeneratorSettings& settings);
+    // Brings back a terrain that had this seed.
+    void restore(const GeneratorSettings& settings, unsigned seed);
     // Whether applying these keeps the terrain visible, so that it can follow a slider.
     bool appliesAtOnce(const GeneratorSettings& settings) const;
-    // Completes noise without growing it, except for the glaciers and the rain. The other generators take too long for that. Returns whether it is still growing.
-    bool finishNoise();
+    // Completes noise without growing it, except for the glaciers and the rain. The other generators take too long for that.
+    void finishNoise();
 
     float width() const { return m_width; }
     float depth() const { return m_depth; }
@@ -119,9 +119,6 @@ public:
     void describeLandmarks(std::vector<uint32_t>& texels) const;
     // What the glaciers did; see GlacialErosion::describe. All 0 without them.
     void describeIce(std::vector<uint32_t>& texels) const;
-    float maxHeight() const;
-    // Height at a position in metres from the corner, or 0 outside the terrain.
-    float heightAt(float x, float y) const;
     // How tall terrains of this size usually are, compared to the original demo's on a table.
     // Colours follow this too, so that small terrains also have peaks.
     float sizeScale() const { return m_sizeScale; }

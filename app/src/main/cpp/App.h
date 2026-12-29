@@ -1,6 +1,7 @@
 #pragma once
 #include "Common.h"
 #include "DepthSensor.h"
+#include "GrowingTerrain.h"
 #include "HandOccluder.h"
 #include "History.h"
 #include "Hud.h"
@@ -9,7 +10,6 @@
 #include "SceneMesh.h"
 #include "SceneMeshRenderer.h"
 #include "SurfaceFinder.h"
-#include "Terrain.h"
 #include "TerrainRenderer.h"
 #include "VulkanContext.h"
 #include <android_native_app_glue.h>
@@ -154,11 +154,9 @@ private:
     uint32_t m_roomRequests = 0, m_handRequests = 0;
     double m_lastMeshTime = 0, m_lastMeshLog = 0;
 
-    std::unique_ptr<Terrain> m_terrain;  // null while the user is choosing a surface
+    std::unique_ptr<GrowingTerrain> m_terrain;  // null while the user is choosing a surface
     XrPosef m_terrainPose{};             // centre of the terrain's base, +y up
     XrSpace m_terrainAnchor = XR_NULL_HANDLE;
-    bool m_growing = false;
-    bool m_heightsChanged = false;
     GeneratorSettings m_settings;
     History m_history;                   // also of terrains on other surfaces
     Hud m_hud;
