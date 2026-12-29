@@ -74,3 +74,10 @@ inline XrVector3f transformDirection(const Mat4& m, XrVector3f d) {
     return transformPoint(m, d) - XrVector3f{m.m[12], m.m[13], m.m[14]};
 }
 inline XrVector3f transform(const XrPosef& pose, XrVector3f p) { return transformPoint(fromPose(pose), p); }
+
+// A pose whose z axis points at the eye, without leaning to a side.
+inline XrPosef facing(XrVector3f position, XrVector3f eye) {
+    const XrVector3f toEye = eye - position;
+    const float yaw = std::atan2(toEye.x, toEye.z) / 2, tilt = -std::atan2(toEye.y, std::hypot(toEye.x, toEye.z)) / 2;
+    return {{std::cos(yaw) * std::sin(tilt), std::sin(yaw) * std::cos(tilt), -std::sin(yaw) * std::sin(tilt), std::cos(yaw) * std::cos(tilt)}, position};
+}

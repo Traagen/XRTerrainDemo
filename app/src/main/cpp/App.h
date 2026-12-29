@@ -17,6 +17,7 @@
 #include <future>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 // Owns the OpenXR session and runs the frame loop.
@@ -49,7 +50,7 @@ private:
         float width = 0, depth = 0;
     };
 
-    enum class Target { None, Terrain, Surface, Panel };
+    enum class Target { None, Terrain, Surface, TooSmall, Panel };  // TooSmall: a surface without room for a terrain
     struct Aim {
         Target target = Target::None;
         XrVector3f origin{}, point{};
@@ -101,7 +102,10 @@ private:
     void updateSurfaces(XrTime displayTime);
     Mat4 terrainToWorld() const { return ::terrainToWorld(m_terrainPose, *m_terrain); }
     LiveDepth::Base terrainBase() const;
-    void buildOverlay(XrVector3f eye);
+    void buildOverlay(const XrPosef& head);
+    const char* hint(XrVector3f eye) const;
+    void updateHint(const XrPosef& head);
+    void addLabel(XrVector3f position, XrVector3f eye, float size, const std::string& text, Color color);
     void logInteractionProfiles();
     void renderFrame();
     bool renderViews(XrTime displayTime, std::array<XrCompositionLayerProjectionView, 2>& layerViews);
@@ -164,6 +168,11 @@ private:
     std::unique_ptr<TerrainRenderer> m_terrainRenderer;
     std::unique_ptr<OverlayRenderer> m_overlay;
     std::unique_ptr<SceneMeshRenderer> m_sceneMeshRenderer;
+    // A line of text in front of the user, which follows when they look away.
+    std::optional<XrVector3f> m_hintPlace;
+    bool m_hintFollows = false, m_explained = false;
+    double m_lastHintTime = 0, m_lastAimed = 0, m_explainUntil = 0;
+
     uint32_t m_framesSinceLog = 0;
     double m_lastLogTime = 0;
 };

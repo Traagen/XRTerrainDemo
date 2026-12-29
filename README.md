@@ -134,6 +134,8 @@ A headset that lacks one of these abilities runs the app in the same way, withou
 | Point at the panel and pinch | Press a button, or drag a slider |
 | Point at the bar below the panel or at its title, then pinch and drag | Move the panel. Stretch out your arm to push it away, or pull it in to bring it closer |
 
+Short hints in front of you say what to do next, until you point at a surface. Labels beside the pointer then show how large the terrain would be, whether there is too little room, and what holding on will do.
+
 The panel starts out to the right of the terrain and follows you. Once you have moved it, it stays there and only turns to face you, until you choose another surface.
 
 Only the hand that points closest to where you look is used, so the other one can rest.

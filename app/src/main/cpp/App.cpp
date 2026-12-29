@@ -5,6 +5,8 @@
 #include <sys/system_properties.h>
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <ctime>
 #include <string>
@@ -37,6 +39,9 @@ constexpr double kMeshInterval = 0.5, kMeshLogInterval = 10.0;  // seconds
 
 constexpr Color kSurfaceEdge{0.1f, 0.4f, 1.0f, 0.8f};
 constexpr Color kPreviewFill{0.1f, 0.6f, 0.2f, 0.3f}, kPreviewEdge{0.4f, 1.0f, 0.5f, 1.0f};
+constexpr Color kLabel{0.012f, 0.035f, 0.075f, 0.92f}, kLabelText{0.9f, 0.95f, 1, 1};
+constexpr float kHintDistance = 1.2f, kHintDown = 0.17f;  // metres, and radians below where the user looks
+constexpr double kHintDelay = 1.5, kExplainTime = 10;     // seconds
 constexpr Color kPointer{0.7f, 0.85f, 1.0f, 0.7f}, kReselect{1.0f, 0.55f, 0.1f, 1.0f};
 
 double now() {
@@ -591,11 +596,11 @@ App::Aim App::findTarget(const Hand& hand, XrTime displayTime) const {
         if (t >= nearest || !surface.contains(hit.x, hit.z)) continue;
         // This surface hides any behind it, even if there is no room for a terrain here.
         nearest = t;
-        aim.target = Target::None;
+        aim.target = Target::TooSmall;
+        aim.point = aim.origin + forward * t;
         const Surface::Rectangle fit = surface.fitRectangle(hit.x, hit.z, Terrain::kMaxArea);
         if (fit.width < Terrain::kMinSide || fit.depth < Terrain::kMinSide) continue;
         aim.target = Target::Surface;
-        aim.point = aim.origin + forward * t;
         Placement& p = aim.placement;
         p.width = fit.width;
         p.depth = fit.depth;
@@ -742,6 +747,7 @@ void App::setTerrain(float width, float depth, const XrPosef& pose) {
     m_terrainPose = pose;
     m_growing = true;
     remember();
+    if (!std::exchange(m_explained, true)) m_explainUntil = now() + kExplainTime;
     updateOccluderBase();
     LOGI("Growing a %.2f x %.2f m terrain", width, depth);
 }
@@ -791,7 +797,47 @@ void App::chooseAnotherSurface() {
     m_lastMeshTime = 0;
 }
 
-void App::buildOverlay(XrVector3f eye) {
+// Text that faces the user, on a dark background. The position is the middle of its lower edge.
+void App::addLabel(XrVector3f position, XrVector3f eye, float size, const std::string& text, Color color) {
+    const XrPosef pose = facing(position, eye);
+    const float height = size * 1.9f;
+    m_overlay->addPanel(pose, {0, height / 2}, m_overlay->textWidth(text, size) + size * 1.4f, height, size * 0.5f, kLabel);
+    m_overlay->addText(pose, {0, height / 2 - size * 0.36f}, size, 0.5f, text, color);
+}
+
+// What to do next, as long as that isn't clear. Labels at the pointer take over once the user points at a surface.
+const char* App::hint(XrVector3f eye) const {
+    if (m_terrain) return now() < m_explainUntil ? "Point at the terrain, then pinch and hold for a new one" : nullptr;
+    if (!m_sceneMesh || now() - m_lastAimed < kHintDelay) return nullptr;
+    const bool found = std::any_of(m_surfaces.begin(), m_surfaces.end(), [&](const Surface& s) { return s.pose().position.y < eye.y; });
+    return found ? "Point at an outlined surface, then pinch and hold" : "Look around slowly to find a table or the floor";
+}
+
+void App::updateHint(const XrPosef& head) {
+    const float elapsed = float(std::min(now() - std::exchange(m_lastHintTime, now()), 0.1));
+    for (const Hand& hand : m_hands)
+        if (hand.aim.target == Target::Surface || hand.aim.target == Target::TooSmall) m_lastAimed = now();
+    const char* text = hint(head.position);
+    if (!text) {
+        m_hintPlace.reset();
+        return;
+    }
+    const XrVector3f gaze = transformDirection(fromPose(head), {0, 0, -1});
+    const float yaw = std::atan2(gaze.x, gaze.z), pitch = std::clamp(std::asin(std::clamp(gaze.y, -1.0f, 1.0f)) - kHintDown, -1.0f, 0.3f);
+    const XrVector3f wanted{std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch)};
+    // Stays put while it is about in view, so that it doesn't swim along with every movement of the head.
+    if (!m_hintPlace) m_hintPlace = head.position + wanted * kHintDistance;
+    XrVector3f direction = normalize(*m_hintPlace - head.position);
+    const float away = std::acos(std::clamp(dot(direction, wanted), -1.0f, 1.0f));
+    if (away > 0.3f) m_hintFollows = true;
+    if (away < 0.03f) m_hintFollows = false;
+    if (m_hintFollows) direction = normalize(direction + (wanted - direction) * (1 - std::exp(-5 * elapsed)));
+    m_hintPlace = head.position + direction * kHintDistance;
+    addLabel(*m_hintPlace, head.position, 0.026f, text, kLabelText);
+}
+
+void App::buildOverlay(const XrPosef& head) {
+    const XrVector3f eye = head.position;
     m_overlay->clear();
     if (!m_terrain)
         for (const Surface& s : m_surfaces)
@@ -811,14 +857,30 @@ void App::buildOverlay(XrVector3f eye) {
         }
         // Lift the reticle off the ground so that it isn't half buried.
         const XrVector3f point = aim.point + normalize(eye - aim.point) * 0.02f;
-        m_overlay->addLine(aim.origin, point, eye, 0.003f, kPointer);
-        m_overlay->addRing(point, eye, 0.018f, 0.003f, 1, kPointer);
-        if (!hand.pinching || !hand.ready || aim.target == Target::Panel) continue;
-        if (!hand.used)
+        const Color color = aim.target == Target::TooSmall ? kReselect : kPointer;
+        m_overlay->addLine(aim.origin, point, eye, 0.003f, color);
+        m_overlay->addRing(point, eye, 0.018f, 0.003f, 1, color);
+        // Above the ring, and as easy to read from any distance.
+        auto label = [&](const std::string& text, Color textColor) {
+            const float distance = std::sqrt(dot(eye - point, eye - point));
+            addLabel(point + XrVector3f{0, 0.036f, 0}, eye, std::max(0.017f * distance, 0.01f), text, textColor);
+        };
+        if (aim.target == Target::TooSmall) label("Too small here", kReselect);
+        if (aim.target == Target::Surface && !hand.pinching) {
+            char size[64];
+            snprintf(size, sizeof(size), "%.2f \u00d7 %.2f m, pinch and hold", aim.placement.width, aim.placement.depth);
+            label(size, kLabelText);
+        }
+        if (!hand.pinching || !hand.ready || aim.target == Target::Panel || aim.target == Target::TooSmall) continue;
+        if (!hand.used) {
             m_overlay->addRing(point, eye, 0.028f, 0.007f, float(hand.held) / kPinchHold, kPreviewEdge);
-        else if (m_sceneMesh)
+            label(aim.target == Target::Surface ? "Hold to place" : "Hold for a new terrain", kPreviewEdge);
+        } else if (m_sceneMesh) {
             m_overlay->addRing(point, eye, 0.028f, 0.007f, float(hand.held - kPinchHold) / (kReselectHold - kPinchHold), kReselect);
+            label("Keep holding to remove it", kReselect);
+        }
     }
+    updateHint(head);
 }
 
 void App::logInteractionProfiles() {
@@ -934,7 +996,7 @@ bool App::renderViews(XrTime displayTime, std::array<XrCompositionLayerProjectio
         const Mat4 model = terrainToWorld();
         m_terrainRenderer->draw(frame.cmd, m_frameIndex, {viewProjection[0] * model, viewProjection[1] * model}, m_liveDepth->set(m_frameIndex));
     }
-    buildOverlay((views[0].pose.position + views[1].pose.position) * 0.5f);
+    buildOverlay({views[0].pose.orientation, (views[0].pose.position + views[1].pose.position) * 0.5f});
     m_overlay->draw(frame.cmd, m_frameIndex, viewProjection);
     vkCmdEndRenderPass(frame.cmd);
     VK_CHECK(vkEndCommandBuffer(frame.cmd));
