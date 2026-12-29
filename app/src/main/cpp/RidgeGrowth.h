@@ -2,7 +2,6 @@
 #include <atomic>
 #include <future>
 #include <random>
-#include <utility>
 #include <vector>
 
 // Grows mountain ridges like the veins of a leaf, by space colonization (Runions et al.). Points are scattered over the
@@ -36,7 +35,7 @@ public:
 
 private:
     struct Point { float x, y; };                        // in shorter sides
-    struct Node { Point place; int parent; float length = 0, height = 0, bump = 0; };  // length: to the furthest end beyond it
+    struct Node { Point place; int parent; float length = 0, height = 0; };  // length: to the furthest end beyond it
     struct Target { Point place; int nearest; float distance; };
 
     bool suits(Point p) const;
@@ -52,7 +51,7 @@ private:
     std::vector<Node> m_nodes;    // parents come before their children
     std::vector<Target> m_targets;
     size_t m_known = 0;           // nodes that the targets have been compared with
-    float m_reached = 0;          // distance at which a target is
+    float m_reached = 0;          // how far apart the targets of this round are
     unsigned m_round = 0;
     bool m_done = false;
     std::vector<float> m_land, m_bend, m_slopes;  // where mountains can be, and patterns for the ridges and the slopes

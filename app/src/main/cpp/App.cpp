@@ -612,7 +612,7 @@ void App::startSensing() {
     if (m_prompting) return;
     // The user can also allow it later, in the settings.
     if (!m_sceneMesh && m_meshingSupported && hasPermission(m_app->activity, SceneMesh::kPermission)) {
-        m_sceneMesh = std::make_unique<SceneMesh>(m_instance, m_system, m_session);
+        m_sceneMesh = std::make_unique<SceneMesh>(m_instance, m_session);
         startDepthSensor();
     }
     if (!m_sceneMesh && !m_terrain) {

@@ -173,9 +173,8 @@ void RidgeGrowth::shape() {
     }
     for (Node& n : m_nodes) {
         const size_t at = size_t(std::clamp(int(n.place.y / m_cellY), 0, m_rows - 1)) * m_columns + size_t(std::clamp(int(n.place.x / m_cellX), 0, m_columns - 1));
-        n.bump = n.height * (1 + (n.parent < 0 ? 0 : kSaddles * (m_slopes[at] - 0.5f)));
+        if (n.parent >= 0) n.height *= 1 + kSaddles * (m_slopes[at] - 0.5f);
     }
-    for (Node& n : m_nodes) std::swap(n.height, n.bump);
 
     // Every sample takes the highest of the slopes that reach it. Neighbours usually share the ridge that they belong to, so
     // the ridges spread from sample to sample, across the grid and back.

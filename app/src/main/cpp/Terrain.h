@@ -10,7 +10,7 @@
 #include <random>
 #include <vector>
 
-// What shapes a terrain. The defaults are the original demo's values. Height and spacing also
+// What shapes a terrain. The defaults for faults are the original demo's values. Height and spacing also
 // depend on the size of the terrain; see Terrain.
 struct GeneratorSettings {
     enum class Method { Faults, Noise, Ridges, Rivers, Colonization, Dunes };

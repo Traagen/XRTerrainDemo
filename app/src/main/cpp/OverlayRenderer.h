@@ -1,8 +1,8 @@
 #pragma once
 #include "Surface.h"
-#include "TerrainRenderer.h"
 #include "VulkanContext.h"
 #include "XrMath.h"
+#include <array>
 #include <cstdint>
 #include <map>
 #include <string>

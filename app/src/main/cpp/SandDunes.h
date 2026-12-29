@@ -1,8 +1,6 @@
 #pragma once
 #include <atomic>
-#include <cstdint>
 #include <future>
-#include <random>
 #include <vector>
 
 // Sand that the wind piles up into dunes (Werner's model). It picks up small amounts in random places, and drops them a

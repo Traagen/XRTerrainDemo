@@ -14,7 +14,6 @@ EXPORTS
     vkCmdBindIndexBuffer
     vkCmdBindPipeline
     vkCmdBindVertexBuffers
-    vkCmdBlitImage
     vkCmdCopyBufferToImage
     vkCmdDraw
     vkCmdDrawIndexed

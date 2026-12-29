@@ -91,7 +91,7 @@ void OverlayRenderer::loadFont(const std::vector<uint8_t>& font) {
     if (font.empty() || !stbtt_InitFont(&info, font.data(), stbtt_GetFontOffsetForIndex(font.data(), 0))) FATAL("The font is unreadable");
     std::vector<uint32_t> characters;
     for (uint32_t c = 32; c < 127; ++c) characters.push_back(c);
-    for (uint32_t c : {0xB0u, 0xB1u, 0xB2u, 0xD7u, 0x2212u}) characters.push_back(c);  // degree, plus-minus, squared, times, minus
+    for (uint32_t c : {0xB0u, 0xB1u, 0xD7u}) characters.push_back(c);  // degree, plus-minus, times
 
     std::vector<uint8_t> pixels(kAtlasWidth * kAtlasHeight);
     const float scale = stbtt_ScaleForMappingEmToPixels(&info, kGlyphPixels);

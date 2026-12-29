@@ -22,24 +22,17 @@ bool SceneMesh::isSupported(XrInstance instance, XrSystemId system) {
     return meshing.supportsSceneMeshing;
 }
 
-SceneMesh::SceneMesh(XrInstance instance, XrSystemId system, XrSession session)
+SceneMesh::SceneMesh(XrInstance instance, XrSession session)
     : m_destroyTracker(xrFunction<PFN_xrDestroySceneMeshingTrackerANDROID>(instance, "xrDestroySceneMeshingTrackerANDROID")),
       m_createSnapshot(xrFunction<PFN_xrCreateSceneMeshSnapshotANDROID>(instance, "xrCreateSceneMeshSnapshotANDROID")),
       m_destroySnapshot(xrFunction<PFN_xrDestroySceneMeshSnapshotANDROID>(instance, "xrDestroySceneMeshSnapshotANDROID")),
       m_getStates(xrFunction<PFN_xrGetAllSubmeshStatesANDROID>(instance, "xrGetAllSubmeshStatesANDROID")),
       m_getData(xrFunction<PFN_xrGetSubmeshDataANDROID>(instance, "xrGetSubmeshDataANDROID")) {
-    const auto enumerate = xrFunction<PFN_xrEnumerateSupportedSemanticLabelSetsANDROID>(instance, "xrEnumerateSupportedSemanticLabelSetsANDROID");
-    uint32_t count = 0;
-    XR_CHECK(enumerate(instance, system, 0, &count, nullptr));
-    std::vector<XrSceneMeshSemanticLabelSetANDROID> sets(count);
-    XR_CHECK(enumerate(instance, system, count, &count, sets.data()));
-    m_hasLabels = std::find(sets.begin(), sets.end(), XR_SCENE_MESH_SEMANTIC_LABEL_SET_DEFAULT_ANDROID) != sets.end();
-
     XrSceneMeshingTrackerCreateInfoANDROID info{XR_TYPE_SCENE_MESHING_TRACKER_CREATE_INFO_ANDROID};
-    info.semanticLabelSet = m_hasLabels ? XR_SCENE_MESH_SEMANTIC_LABEL_SET_DEFAULT_ANDROID : XR_SCENE_MESH_SEMANTIC_LABEL_SET_NONE_ANDROID;
+    info.semanticLabelSet = XR_SCENE_MESH_SEMANTIC_LABEL_SET_NONE_ANDROID;
     info.enableNormals = XR_TRUE;
     XR_CHECK(xrFunction<PFN_xrCreateSceneMeshingTrackerANDROID>(instance, "xrCreateSceneMeshingTrackerANDROID")(session, &info, &m_tracker));
-    LOGI("Reading the room mesh, %s labels", m_hasLabels ? "with" : "without");
+    LOGI("Reading the room mesh");
 }
 
 SceneMesh::~SceneMesh() { m_destroyTracker(m_tracker); }
@@ -82,7 +75,6 @@ bool SceneMesh::update(XrSpace space, XrTime time, XrVector3f centre) {
         submeshes[i].id = s.submeshId;
         submeshes[i].updated = s.lastUpdatedTime;
         submeshes[i].pose = s.submeshPoseInBaseSpace;
-        submeshes[i].bounds = s.bounds;
     }
     if (XR_SUCCEEDED(result) && !data.empty()) {
         result = m_getData(snapshot.snapshot, uint32_t(data.size()), data.data());
@@ -92,13 +84,11 @@ bool SceneMesh::update(XrSpace space, XrTime time, XrVector3f centre) {
                 XrSceneSubmeshDataANDROID& d = data[i];
                 m.positions.resize(d.vertexCountOutput);
                 m.normals.resize(d.vertexCountOutput);
-                m.labels.resize(m_hasLabels ? d.vertexCountOutput : 0);
                 m.indices.resize(d.indexCountOutput);
                 d.vertexCapacityInput = d.vertexCountOutput;
                 d.indexCapacityInput = d.indexCountOutput;
                 d.vertexPositions = m.positions.data();
                 d.vertexNormals = m.normals.data();
-                d.vertexSemantics = m_hasLabels ? m.labels.data() : nullptr;
                 d.indices = m.indices.data();
             }
             result = m_getData(snapshot.snapshot, uint32_t(data.size()), data.data());
@@ -116,7 +106,6 @@ bool SceneMesh::update(XrSpace space, XrTime time, XrVector3f centre) {
             LOGE("Left out a damaged block of the room mesh");
             m.positions.clear();
             m.normals.clear();
-            m.labels.clear();
             m.indices.clear();
         }
         const auto old = std::find_if(m_submeshes.begin(), m_submeshes.end(),

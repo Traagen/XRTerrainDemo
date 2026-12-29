@@ -21,7 +21,7 @@ constexpr float kMostSnow = 2.5f, kMostMelt = 12;
 constexpr float kErosionSpeed = 13;   // stands in for the many thousands of years that real glaciers take
 constexpr float kDeepest = 200;       // metres that the ice digs a hollow below its outlet
 constexpr float kLookEvery = 1;       // years
-constexpr int kIterations = 2, kStressIterations = 1;
+constexpr int kIterations = 2;
 constexpr float kSnowHolds = 0.7f, kLooseSnow = 30;  // steepest slope, and metres of ice that can still avalanche
 constexpr float kRockHolds = 1.2f;
 constexpr float kLooseRockHolds = 0.6f;
@@ -172,9 +172,9 @@ bool GlacialErosion::update(std::vector<float>& heights) {
 bool GlacialErosion::step() {
     auto &ice = m_flow.ice(), &bed = m_flow.bed();
     const int w = m_flow.columns(), h = m_flow.rows();
-    m_flow.updateFlow(m_flowSettings, kIterations, kStressIterations);
+    m_flow.updateFlow(m_flowSettings, kIterations);
     const float years = std::min(m_flow.longestStep(), 1.0f);
-    m_flow.move(years, &m_debris);
+    m_flow.move(years, m_debris);
     if (m_years - m_lastLook >= kLookEvery) findHollows();
     m_flow.erode(m_flowSettings, years, m_wear);
     for (size_t i = 0; i < m_debris.size(); ++i) {

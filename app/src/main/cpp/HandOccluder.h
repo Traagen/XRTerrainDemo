@@ -22,7 +22,7 @@ public:
 private:
     struct Joint { XrVector3f position; float radius; };
     using Locations = std::array<XrHandJointLocationEXT, XR_HAND_JOINT_COUNT_EXT>;
-    struct Vertex { XrVector3f position; Color color; };  // the overlay shaders need a colour, but none is written
+    struct Vertex { XrVector3f position; Color color; };  // the shaders shared with the room mesh need a colour, but none is written
     static constexpr size_t kMaxVertices = 16384;
 
     void addTriangle(XrVector3f a, XrVector3f b, XrVector3f c);

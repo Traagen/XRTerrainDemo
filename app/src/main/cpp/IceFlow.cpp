@@ -213,11 +213,11 @@ void IceFlow::updateSliding(const Settings& s) {
     direction(m_y, w, 1, 0, m_dragY);
 }
 
-void IceFlow::updateFlow(const Settings& s, int iterations, int stressIterations) {
+void IceFlow::updateFlow(const Settings& s, int iterations) {
     updateSlopes();
     for (int i = 0; i < iterations; ++i) {
         updateStrain();
-        for (int j = 0; j < stressIterations; ++j) updateStress(s.ice, s.relaxStress);
+        updateStress(s.ice, s.relaxStress);
         updateCreep(s);
         updateSliding(s);
         for (Faces* f : {&m_x, &m_y}) {
@@ -233,7 +233,7 @@ void IceFlow::updateFlow(const Settings& s, int iterations, int stressIterations
 
 float IceFlow::longestStep() const { return kCourant * m_cell / (m_fastest + 1); }
 
-void IceFlow::move(float years, std::vector<float>* carried) {
+void IceFlow::move(float years, std::vector<float>& carried) {
     const int w = m_columns, h = m_rows;
     const float scale = years / m_cell;
     std::fill(m_change.begin(), m_change.end(), 0.0f);
@@ -246,9 +246,9 @@ void IceFlow::move(float years, std::vector<float>* carried) {
                 const float moved = std::clamp(f.speed[at] * f.ice[at] * scale, -0.25f * m_ice[q], 0.25f * m_ice[p]);
                 m_change[p] -= moved;
                 m_change[q] += moved;
-                if (!carried || moved == 0) continue;
+                if (moved == 0) continue;
                 const int from = moved > 0 ? p : q;
-                const float load = (*carried)[from] * moved / m_ice[from];
+                const float load = carried[from] * moved / m_ice[from];
                 m_carriedChange[p] -= load;
                 m_carriedChange[q] += load;
             }
@@ -256,8 +256,7 @@ void IceFlow::move(float years, std::vector<float>* carried) {
     direction(m_x, 1, 0, 1);
     direction(m_y, w, 1, 0);
     for (size_t i = 0; i < m_ice.size(); ++i) m_ice[i] = std::max(m_ice[i] + m_change[i], 0.0f);
-    if (carried)
-        for (size_t i = 0; i < m_ice.size(); ++i) (*carried)[i] = std::max((*carried)[i] + m_carriedChange[i], 0.0f);
+    for (size_t i = 0; i < m_ice.size(); ++i) carried[i] = std::max(carried[i] + m_carriedChange[i], 0.0f);
 }
 
 void IceFlow::erode(const Settings& s, float years, const std::vector<float>& factor) {

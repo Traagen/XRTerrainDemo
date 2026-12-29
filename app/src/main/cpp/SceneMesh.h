@@ -13,9 +13,7 @@ public:
         XrUuid id{};
         XrTime updated = 0;
         XrPosef pose{};
-        XrExtent3Df bounds{};
         std::vector<XrVector3f> positions, normals;
-        std::vector<uint8_t> labels;  // XrSceneMeshSemanticLabelANDROID, if supported
         std::vector<uint32_t> indices;
     };
 
@@ -25,7 +23,7 @@ public:
         std::vector<float> gaps;  // between the headset's updates of the same block
     };
 
-    SceneMesh(XrInstance instance, XrSystemId system, XrSession session);
+    SceneMesh(XrInstance instance, XrSession session);
     ~SceneMesh();
     SceneMesh(const SceneMesh&) = delete;
     SceneMesh& operator=(const SceneMesh&) = delete;
@@ -45,6 +43,5 @@ private:
     PFN_xrGetSubmeshDataANDROID m_getData;
     std::vector<Submesh> m_submeshes;
     Timing m_timing;
-    bool m_hasLabels = false;
     int m_lastState = -1;
 };

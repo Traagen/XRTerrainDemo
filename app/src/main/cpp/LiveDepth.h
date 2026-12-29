@@ -39,9 +39,9 @@ public:
     LiveDepth& operator=(const LiveDepth&) = delete;
 
     // Starts comparing an image with the mesh. The image is ignored inside the balls, which leaves
-    // the mesh to decide there. Times are from any steady clock, in seconds.
+    // the mesh to decide there.
     void add(const DepthSensor::Image& image, std::vector<DepthSensor::Ball> ignore, Triangles mesh, const Base& base);
-    // Prepares the finished images for this frame. Without recent ones only the mesh counts.
+    // Prepares the finished images for this frame. Without recent ones only the mesh counts. The time is from any steady clock, in seconds.
     void update(uint32_t frame, double time, const Base& base);
     void clear();
 

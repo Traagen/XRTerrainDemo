@@ -32,7 +32,7 @@ float larger(float a, float b, float round) {
 }
 
 Landmarks::Landmarks(std::vector<float> heights, unsigned columns, unsigned rows, float width, float depth, float unit, const Settings& settings, unsigned seed)
-    : m_columns(int(columns)), m_rows(int(rows)), m_settings(settings), m_bumps(heights.size(), 0.0f), m_before(heights), m_ground(std::move(heights)),
+    : m_columns(int(columns)), m_rows(int(rows)), m_settings(settings), m_bumps(heights.size(), 0.0f), m_ground(std::move(heights)),
       m_lava(m_ground.size(), 0.0f), m_heat(m_lava), m_ash(m_lava), m_stones(m_lava), m_ashBefore(m_lava), m_stonesBefore(m_lava), m_lavaBefore(m_lava), m_moved(m_lava), m_movedHeat(m_lava) {
     const float side = std::min(width, depth);
     m_width = width / side;
@@ -87,8 +87,6 @@ bool Landmarks::step() {
         dig(float(m_step) / kImpact);
     }
     if (m_step >= length) {
-        // The next one stands on the cold lava.
-        for (size_t i = 0; i < m_ground.size(); ++i) m_heat[i] = std::min(m_heat[i], 1.0f);
         m_step = 0;
         ++m_landmark;
     }

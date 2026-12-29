@@ -28,11 +28,11 @@ public:
     // Adds or melts ice, at a rate for every cell in metres a year.
     void addIce(const std::vector<float>& balance, float years);
     // Updates the velocities. They carry over from step to step, so a few iterations each time are enough.
-    void updateFlow(const Settings& settings, int iterations, int stressIterations);
+    void updateFlow(const Settings& settings, int iterations);
     // The longest step that the current velocities allow, in years.
     float longestStep() const;
     // The ice takes along its share of what it carries, in every cell.
-    void move(float years, std::vector<float>* carried = nullptr);
+    void move(float years, std::vector<float>& carried);
     // Wears down the bed. The factor speeds up erosion only, which is far slower than the ice. It can be different in
     // every cell.
     void erode(const Settings& settings, float years, const std::vector<float>& factor);
@@ -41,11 +41,8 @@ public:
     int rows() const { return m_rows; }
     std::vector<float>& ice() { return m_ice; }
     std::vector<float>& bed() { return m_bed; }
-    const std::vector<float>& ice() const { return m_ice; }
-    const std::vector<float>& bed() const { return m_bed; }
     // Metres that the last call of erode took from the bed.
     const std::vector<float>& eroded() const { return m_eroded; }
-    float fastest() const { return m_fastest; }
 
 private:
     using Field = std::vector<float>;

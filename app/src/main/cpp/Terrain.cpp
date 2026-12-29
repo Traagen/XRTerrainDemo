@@ -471,7 +471,7 @@ void Terrain::iterateFaultFormation(float amplitude) {
         }
 }
 
-// Erosion: a low-pass filter run in both directions along every row, then every column.
+// A low-pass filter run in both directions along every row, then every column.
 void Terrain::smooth(float filter) {
     auto pass = [&](size_t start, ptrdiff_t step, unsigned count) {
         float prev = m_grown[start];
