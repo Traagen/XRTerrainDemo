@@ -36,8 +36,6 @@ private:
         bool valid = false;
         std::vector<SceneMeshRenderer::Vertex> triangles;
         std::optional<std::vector<Surface>> surfaces;  // only looked for while choosing one
-        SceneMesh::Timing timing;
-        double readTime = 0, findTime = 0;  // seconds
     };
     struct Frame {
         VkCommandBuffer cmd = VK_NULL_HANDLE;
@@ -143,16 +141,15 @@ private:
     std::unique_ptr<HandOccluder> m_handOccluder;  // null until the user allows it
     bool m_depthSupported = false, m_handsSupported = false;
     bool m_useDepth = true;
-    struct { std::vector<float> ages, costs; uint32_t images = 0, missing = 0; float known = 0; XrTime last = 0; } m_depthStats;
+    XrTime m_lastDepth = 0;
     std::future<Scan> m_scan;                // running in the background; it alone uses m_sceneMesh
     std::vector<Surface> m_surfaces;
-    SceneMesh::Timing m_meshTiming;  // since the last log
     PFN_xrCreateAnchorSpaceANDROID m_createAnchor = nullptr;  // null if the headset has no anchors
     bool m_handInteraction = false;  // whether it recognises pinches
     bool m_meshingSupported = false;
     bool m_prompting = false;  // a permission prompt is open
     uint32_t m_roomRequests = 0, m_handRequests = 0;
-    double m_lastMeshTime = 0, m_lastMeshLog = 0;
+    double m_lastMeshTime = 0;
 
     std::unique_ptr<GrowingTerrain> m_terrain;  // null while the user is choosing a surface
     XrPosef m_terrainPose{};             // centre of the terrain's base, +y up

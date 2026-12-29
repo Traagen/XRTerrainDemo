@@ -5,7 +5,6 @@
 #include <deque>
 #include <future>
 #include <memory>
-#include <utility>
 
 // Corrects the room mesh with live depth. The mesh is steady but takes seconds to notice a change.
 // Depth is quick but noisy. So the mesh decides what hides the terrain, except where the two
@@ -48,15 +47,6 @@ public:
     VkDescriptorSetLayout setLayout() const { return m_setLayout; }
     VkDescriptorSet set(uint32_t frame) const { return m_sets[frame]; }
 
-    struct Stats {
-        std::vector<float> times;     // milliseconds to compare each image
-        float added = 0, gone = 0;    // the sum over images of the share where the mesh lacks or still has something
-        uint32_t skipped = 0;         // images that came while another was being compared
-        uint32_t movement = 0;        // the most pixels that something moved into
-        uint32_t quick = 0;           // images compared while something moved or shortly after
-    };
-    Stats takeStats() { return std::exchange(m_stats, {}); }
-
 private:
     static constexpr uint32_t kImages = 6;                         // as in depth.glsl
     static constexpr uint32_t kSlots = kImages + kFramesInFlight;  // the GPU may still be reading older ones
@@ -71,10 +61,8 @@ private:
         std::vector<float> maps;    // as in depth.glsl: new left and right, nearest left and right
         double added = 0;
         uint32_t slot = 0;
-        float time = 0, addedShare = 0, goneShare = 0;
         std::shared_ptr<const Seen> seen;
         uint32_t movement = 0;
-        bool quick = false;
     };
     static Compared compare(const DepthSensor::Image& image, const std::vector<float>& depths,
                             const std::vector<DepthSensor::Ball>& ignore, const Triangles& mesh, const Base& base,
@@ -86,7 +74,6 @@ private:
     std::deque<std::shared_ptr<const Seen>> m_seen;  // newest first
     XrTime m_quickUntil = 0;
     uint32_t m_nextSlot = 0;
-    Stats m_stats;
     std::array<Buffer, kFramesInFlight> m_headers;
     Buffer m_depths;
     VkDescriptorSetLayout m_setLayout = VK_NULL_HANDLE;

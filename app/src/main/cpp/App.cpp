@@ -35,7 +35,7 @@ constexpr float kMaxGazeAngle = 0.4f, kSwitchMargin = 0.09f;  // radians, about 
 constexpr float kAimMargin = 0.15f;  // metres around the terrain that still count as pointing at it
 constexpr uint32_t kMaxPermissionRequests = 5;
 constexpr XrDuration kMaxDepthAge = 500'000'000;  // nanoseconds
-constexpr double kMeshInterval = 0.5, kMeshLogInterval = 10.0;  // seconds
+constexpr double kMeshInterval = 0.5;  // seconds
 
 constexpr Color kSurfaceEdge{0.1f, 0.4f, 1.0f, 0.8f};
 constexpr Color kPreviewFill{0.1f, 0.6f, 0.2f, 0.3f}, kPreviewEdge{0.4f, 1.0f, 0.5f, 1.0f};
@@ -48,12 +48,6 @@ double now() {
     timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return t.tv_sec + t.tv_nsec * 1e-9;
-}
-
-std::pair<float, float> medianAndMax(std::vector<float> values) {
-    if (values.empty()) return {0, 0};
-    std::sort(values.begin(), values.end());
-    return {values[values.size() / 2], values.back()};
 }
 }
 
@@ -663,16 +657,6 @@ void App::updateSurfaces(XrTime displayTime) {
             keepUnchanged(*scan.surfaces, m_surfaces);
             m_surfaces = std::move(*scan.surfaces);
         }
-        m_meshTiming.ages.insert(m_meshTiming.ages.end(), scan.timing.ages.begin(), scan.timing.ages.end());
-        m_meshTiming.gaps.insert(m_meshTiming.gaps.end(), scan.timing.gaps.begin(), scan.timing.gaps.end());
-        if (time - m_lastMeshLog < kMeshLogInterval) return;
-        m_lastMeshLog = time;
-        LOGI("Room mesh read in %.1f ms; %zu surfaces found in %.1f ms", scan.readTime * 1e3, m_surfaces.size(), scan.findTime * 1e3);
-        const auto [age, oldest] = medianAndMax(m_meshTiming.ages);
-        const auto [gap, longest] = medianAndMax(m_meshTiming.gaps);
-        LOGI("  %zu block changes, %.2f s old when read (at most %.2f); %.2f s between changes to a block (at most %.2f)",
-             m_meshTiming.ages.size(), age, oldest, gap, longest);
-        m_meshTiming = {};
         return;
     }
 
@@ -683,15 +667,10 @@ void App::updateSurfaces(XrTime displayTime) {
     m_lastMeshTime = time;
     m_scan = std::async(std::launch::async, [mesh = m_sceneMesh.get(), choosing = m_terrain == nullptr, space = m_space, displayTime, centre = head.pose.position] {
         Scan scan;
-        const double start = now();
         scan.valid = mesh->update(space, displayTime, centre);
         if (!scan.valid) return scan;
-        const double read = now();
         scan.triangles = SceneMeshRenderer::buildTriangles(mesh->submeshes());
         if (choosing) scan.surfaces = findSurfaces(mesh->submeshes());
-        scan.timing = mesh->timing();
-        scan.readTime = read - start;
-        scan.findTime = now() - read;
         return scan;
     });
 }
@@ -706,23 +685,13 @@ void App::startDepthSensor() {
 void App::updateLiveDepth(XrTime displayTime) {
     DepthSensor::Image image;
     if (m_depthSensor) {
-        const double start = now();
         image = m_depthSensor->acquire(m_space, displayTime);
         if (image.depths && displayTime - image.captured > kMaxDepthAge) image = {};
-        if (!image.depths) {
-            ++m_depthStats.missing;
-        } else if (image.captured != m_depthStats.last) {
-            m_depthStats.last = image.captured;
+        if (image.depths && image.captured != m_lastDepth) {
+            m_lastDepth = image.captured;
             // The tracked hands do a better job of hiding the terrain, so leave them out of the depth.
             m_liveDepth->add(image, m_handOccluder ? m_handOccluder->enclose(m_space, image.captured) : std::vector<DepthSensor::Ball>{}, m_sceneMeshRenderer->occluder(), terrainBase());
-            m_depthStats.ages.push_back((displayTime - image.captured) * 1e-6f);
-            uint32_t known = 0;
-            const uint32_t count = 2 * image.resolution * image.resolution;
-            for (uint32_t i = 0; i < count; i += 64) known += image.depths[i] > 0;
-            m_depthStats.known += float(known) / (count / 64);
-            ++m_depthStats.images;
         }
-        m_depthStats.costs.push_back(float(now() - start) * 1e3f);
     }
     m_liveDepth->update(m_frameIndex, now(), terrainBase());
 }
@@ -1010,22 +979,6 @@ void App::logFrameRate() {
     LOGI("%.1f fps", m_framesSinceLog / (t - m_lastLogTime));
     m_framesSinceLog = 0;
     m_lastLogTime = t;
-
-    auto& stats = m_depthStats;
-    if (!stats.costs.empty()) {
-        const auto [age, oldest] = medianAndMax(stats.ages);
-        const auto [cost, slowest] = medianAndMax(stats.costs);
-        LOGI("  live depth: %u images, %.0f ms old when shown (at most %.0f), %.0f%% known; read in %.2f ms (at most %.2f); missing in %u frames",
-             stats.images, age, oldest, stats.images ? 100 * stats.known / stats.images : 0, cost, slowest, stats.missing);
-    }
-    stats = {.last = stats.last};
-    const LiveDepth::Stats compared = m_liveDepth->takeStats();
-    if (!compared.times.empty()) {
-        const auto [time, slowest] = medianAndMax(compared.times);
-        const float n = float(compared.times.size());
-        LOGI("  compared %.0f with the mesh in %.1f ms (at most %.1f), skipped %u; mesh lacks %.2f%% of the view, still has %.2f%% that is gone; movement at most %u pixels, quick for %u",
-             n, time, slowest, compared.skipped, 100 * compared.added / n, 100 * compared.gone / n, compared.movement, compared.quick);
-    }
 
     // For comparing: adb shell setprop debug.xrterrain.occlusion both|mesh
     char value[PROP_VALUE_MAX] = "";

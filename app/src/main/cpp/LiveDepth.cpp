@@ -200,10 +200,7 @@ void LiveDepth::clear() {
 
 void LiveDepth::add(const DepthSensor::Image& image, std::vector<DepthSensor::Ball> ignore, Triangles mesh, const Base& base) {
     if (!image.depths || !mesh || image.resolution > kMaxResolution) return;
-    if (m_work.valid()) {
-        ++m_stats.skipped;
-        return;
-    }
+    if (m_work.valid()) return;  // still busy with an earlier one
     // The image's own depths are only valid until the next one is acquired.
     std::vector<float> depths(image.depths, image.depths + 2 * image.resolution * image.resolution);
     m_work = std::async(std::launch::async, [image, depths = std::move(depths), ignore = std::move(ignore), mesh = std::move(mesh), base,
@@ -215,14 +212,12 @@ void LiveDepth::add(const DepthSensor::Image& image, std::vector<DepthSensor::Ba
 LiveDepth::Compared LiveDepth::compare(const DepthSensor::Image& image, const std::vector<float>& depths,
                                        const std::vector<DepthSensor::Ball>& ignore, const Triangles& mesh, const Base& base,
                                        const Seen* earlier, bool quick) {
-    const auto start = std::chrono::steady_clock::now();
     const int size = int(image.resolution), count = size * size;
     Compared result;
     result.image = image;
     result.image.depths = nullptr;
     result.maps.resize(4 * count);
     std::vector<float> room(count), expected(count), certain(count), beside(count);  // certain and beside are 0 where true
-    uint32_t added = 0, gone = 0;
     for (int eye = 0; eye < 2; ++eye) {
         const Camera camera(image.poses[eye], image.fovs[eye], size);
         float* seen = result.maps.data() + eye * count;
@@ -235,7 +230,6 @@ LiveDepth::Compared LiveDepth::compare(const DepthSensor::Image& image, const st
                 result.movement = countMovement(seen, room.data(), camera, fromPose(image.poses[eye]), base, earlier->depths.data(),
                                                 Camera(earlier->pose, earlier->fov, size), size);
             quick |= result.movement >= kMovementPixels;
-            result.quick = quick;
             result.seen = std::make_shared<const Seen>(Seen{image.poses[eye], image.fovs[eye], std::vector<float>(seen, seen + count)});
         }
         // Unknown depths are 0, so everything near one becomes unknown here.
@@ -244,16 +238,10 @@ LiveDepth::Compared LiveDepth::compare(const DepthSensor::Image& image, const st
 
         // Take away what depth sees past, so that it can't pass for something new behind it.
         for (int i = 0; i < count; ++i)
-            if (nearest[i] > room[i] + tolerance(room[i])) {
-                room[i] = kInfinity;
-                ++gone;
-            }
+            if (nearest[i] > room[i] + tolerance(room[i])) room[i] = kInfinity;
         if (quick) {
-            for (int i = 0; i < count; ++i) {
-                if (seen[i] <= 0) continue;
-                if (seen[i] < room[i] - tolerance(seen[i])) ++added;
-                else seen[i] = kInfinity;
-            }
+            for (int i = 0; i < count; ++i)
+                if (!(seen[i] <= 0 || seen[i] < room[i] - tolerance(seen[i]))) seen[i] = kInfinity;
             continue;
         }
         const int strip = eye == 0 ? kReach : kStrip;
@@ -274,15 +262,9 @@ LiveDepth::Compared LiveDepth::compare(const DepthSensor::Image& image, const st
         for (int i = 0; i < count; ++i) certain[i] = -beside[i];
         const int grow = kCore + 1;
         spreadNearest(certain.data(), beside.data(), size, grow + kReach, grow + strip, grow + kReach);
-        for (int i = 0; i < count; ++i) {
-            if (seen[i] <= 0) continue;
-            if (beside[i] == 0 && seen[i] < room[i] - tolerance(seen[i])) ++added;
-            else seen[i] = kInfinity;
-        }
+        for (int i = 0; i < count; ++i)
+            if (!(seen[i] <= 0 || (beside[i] == 0 && seen[i] < room[i] - tolerance(seen[i])))) seen[i] = kInfinity;
     }
-    result.addedShare = float(added) / (2 * count);
-    result.goneShare = float(gone) / (2 * count);
-    result.time = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
     return result;
 }
 
@@ -295,11 +277,6 @@ void LiveDepth::update(uint32_t frame, double time, const Base& base) {
         m_nextSlot = (m_nextSlot + 1) % kSlots;
         memcpy(static_cast<float*>(m_depths.mapped) + done.slot * done.maps.size(), done.maps.data(), done.maps.size() * sizeof(float));
         done.maps = {};
-        m_stats.times.push_back(done.time);
-        m_stats.added += done.addedShare;
-        m_stats.gone += done.goneShare;
-        m_stats.movement = std::max(m_stats.movement, done.movement);
-        m_stats.quick += done.quick;
         if (done.movement >= kMovementPixels) {
             if (done.image.captured >= m_quickUntil) LOGI("Something moved, %u pixels", done.movement);
             m_quickUntil = done.image.captured + kCatchUp;

@@ -99,22 +99,13 @@ bool SceneMesh::update(XrSpace space, XrTime time, XrVector3f centre) {
         LOGE("Could not read the room mesh (%d)", result);
         return false;
     }
-    m_timing = {};
     for (size_t i : changed) {
         Submesh& m = submeshes[i];
-        if (!isSound(m)) {
-            LOGE("Left out a damaged block of the room mesh");
-            m.positions.clear();
-            m.normals.clear();
-            m.indices.clear();
-        }
-        const auto old = std::find_if(m_submeshes.begin(), m_submeshes.end(),
-                                      [&](const Submesh& o) { return !memcmp(&o.id, &m.id, sizeof(XrUuid)); });
-        const bool isNew = old == m_submeshes.end();
-        if (!isNew && old->positions.size() == m.positions.size() &&
-            !memcmp(old->positions.data(), m.positions.data(), m.positions.size() * sizeof(XrVector3f))) continue;
-        m_timing.ages.push_back((time - m.updated) * 1e-9f);
-        if (!isNew) m_timing.gaps.push_back((m.updated - old->updated) * 1e-9f);
+        if (isSound(m)) continue;
+        LOGE("Left out a damaged block of the room mesh");
+        m.positions.clear();
+        m.normals.clear();
+        m.indices.clear();
     }
     m_submeshes = std::move(submeshes);
     return true;
