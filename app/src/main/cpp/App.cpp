@@ -129,10 +129,24 @@ void App::createInstance() {
     loaderInfo.applicationContext = m_app->activity->clazz;
     XR_CHECK(initializeLoader(reinterpret_cast<XrLoaderInitInfoBaseHeaderKHR*>(&loaderInfo)));
 
-    const char* extensions[] = {XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME,
-                                XR_EXT_HAND_INTERACTION_EXTENSION_NAME, XR_ANDROID_TRACKABLES_EXTENSION_NAME,
-                                XR_ANDROID_SCENE_MESHING_EXTENSION_NAME, XR_ANDROID_DEPTH_TEXTURE_EXTENSION_NAME,
-                                XR_EXT_HAND_TRACKING_EXTENSION_NAME};
+    uint32_t count = 0;
+    XR_CHECK(xrEnumerateInstanceExtensionProperties(nullptr, 0, &count, nullptr));
+    std::vector<XrExtensionProperties> offered(count, {XR_TYPE_EXTENSION_PROPERTIES});
+    XR_CHECK(xrEnumerateInstanceExtensionProperties(nullptr, count, &count, offered.data()));
+    std::vector<const char*> extensions{XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME};
+    // The app can do without the others, though with fewer abilities.
+    auto enable = [&](const char* name) {
+        const bool found = std::any_of(offered.begin(), offered.end(), [&](const auto& e) { return !strcmp(e.extensionName, name); });
+        if (found) extensions.push_back(name);
+        else LOGI("The headset has no %s", name);
+        return found;
+    };
+    m_handInteraction = enable(XR_EXT_HAND_INTERACTION_EXTENSION_NAME);
+    const bool anchors = enable(XR_ANDROID_TRACKABLES_EXTENSION_NAME);
+    const bool meshing = enable(XR_ANDROID_SCENE_MESHING_EXTENSION_NAME);
+    const bool depth = enable(XR_ANDROID_DEPTH_TEXTURE_EXTENSION_NAME);
+    const bool hands = enable(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
+
     XrInstanceCreateInfoAndroidKHR androidInfo{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
     androidInfo.applicationVM = m_app->activity->vm;
     androidInfo.applicationActivity = m_app->activity->clazz;
@@ -140,21 +154,20 @@ void App::createInstance() {
     strcpy(info.applicationInfo.applicationName, "XRTerrainDemo");
     info.applicationInfo.applicationVersion = 1;
     info.applicationInfo.apiVersion = XR_API_VERSION_1_1;
-    info.enabledExtensionCount = std::size(extensions);
-    info.enabledExtensionNames = extensions;
+    info.enabledExtensionCount = uint32_t(extensions.size());
+    info.enabledExtensionNames = extensions.data();
     XR_CHECK(xrCreateInstance(&info, &m_instance));
 
     XrSystemGetInfo systemInfo{XR_TYPE_SYSTEM_GET_INFO};
     systemInfo.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
     XR_CHECK(xrGetSystem(m_instance, &systemInfo, &m_system));
-    m_meshingSupported = SceneMesh::isSupported(m_instance, m_system);
-    m_depthSupported = DepthSensor::isSupported(m_instance, m_system);
-    m_handsSupported = HandOccluder::isSupported(m_instance, m_system);
-    m_createAnchor = xrFunction<PFN_xrCreateAnchorSpaceANDROID>(m_instance, "xrCreateAnchorSpaceANDROID");
+    m_meshingSupported = meshing && SceneMesh::isSupported(m_instance, m_system);
+    m_depthSupported = depth && DepthSensor::isSupported(m_instance, m_system);
+    m_handsSupported = hands && HandOccluder::isSupported(m_instance, m_system);
+    if (anchors) m_createAnchor = xrFunction<PFN_xrCreateAnchorSpaceANDROID>(m_instance, "xrCreateAnchorSpaceANDROID");
 
     // Prefer additive, which is how see-through glasses such as the Aura (and the HoloLens)
     // work. Video passthrough headsets offer alpha blending instead.
-    uint32_t count = 0;
     XR_CHECK(xrEnumerateEnvironmentBlendModes(m_instance, m_system, kViewType, 0, &count, nullptr));
     std::vector<XrEnvironmentBlendMode> modes(count);
     XR_CHECK(xrEnumerateEnvironmentBlendModes(m_instance, m_system, kViewType, count, &count, modes.data()));
@@ -219,8 +232,9 @@ void App::createActions() {
         suggested.suggestedBindings = bindings.data();
         XR_CHECK(xrSuggestInteractionProfileBindings(m_instance, &suggested));
     };
-    suggest("/interaction_profiles/ext/hand_interaction_ext",
-            {{m_pinch, "/input/pinch_ext/value"}, {m_pinchReady, "/input/pinch_ext/ready_ext"}, {m_aim, "/input/aim/pose"}});
+    if (m_handInteraction)
+        suggest("/interaction_profiles/ext/hand_interaction_ext",
+                {{m_pinch, "/input/pinch_ext/value"}, {m_pinchReady, "/input/pinch_ext/ready_ext"}, {m_aim, "/input/aim/pose"}});
     suggest("/interaction_profiles/khr/simple_controller", {{m_pinch, "/input/select/click"}, {m_aim, "/input/aim/pose"}});
 
     for (size_t i = 0; i < m_hands.size(); ++i) {
@@ -734,6 +748,7 @@ void App::regrow() {
 
 void App::placeTerrain(const Placement& placement, XrTime displayTime) {
     setTerrain(placement.width, placement.depth, placement.pose);
+    if (!m_createAnchor) return;  // it may drift
     XrAnchorSpaceCreateInfoANDROID info{XR_TYPE_ANCHOR_SPACE_CREATE_INFO_ANDROID};
     info.space = m_space;
     info.time = displayTime;

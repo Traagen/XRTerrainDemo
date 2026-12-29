@@ -140,7 +140,8 @@ private:
     std::future<Scan> m_scan;                // running in the background; it alone uses m_sceneMesh
     std::vector<Surface> m_surfaces;
     SceneMesh::Timing m_meshTiming;  // since the last log
-    PFN_xrCreateAnchorSpaceANDROID m_createAnchor = nullptr;
+    PFN_xrCreateAnchorSpaceANDROID m_createAnchor = nullptr;  // null if the headset has no anchors
+    bool m_handInteraction = false;  // whether it recognises pinches
     bool m_meshingSupported = false;
     bool m_prompting = false;  // a permission prompt is open
     uint32_t m_roomRequests = 0, m_handRequests = 0;

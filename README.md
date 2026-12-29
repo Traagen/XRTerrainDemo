@@ -117,6 +117,8 @@ The app asks for two permissions:
 | Scene understanding | Finding surfaces, and hiding the terrain behind real objects | A 1 x 0.75 m terrain floats in front of you |
 | Hand tracking | Hiding the terrain behind your hands | Your hands don't cover the terrain properly |
 
+A headset that lacks one of these abilities runs the app in the same way, without it. Without hand gestures, it needs controllers.
+
 ### Controls
 
 1. Look around slowly, so that the headset can map the room. Surfaces with enough room get an outline.
