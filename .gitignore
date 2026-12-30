@@ -6,3 +6,8 @@ local.properties
 *.iml
 # Vulkan validation layer binaries (optional, debug builds only)
 app/src/debug/jniLibs/
+
+# Recordings of rooms, which are private
+*.xrm
+*.xrm.svg
+recordings.tar

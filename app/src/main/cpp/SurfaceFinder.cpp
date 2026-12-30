@@ -1,4 +1,5 @@
 #include "SurfaceFinder.h"
+#include "RailedTable.h"
 #include "XrMath.h"
 #include <algorithm>
 #include <tuple>
@@ -14,11 +15,13 @@ constexpr float kBin = 0.02f;           // height histogram
 constexpr int kWindow = 5;              // bins, so a surface can be uneven by this many
 constexpr int kMinCells = 4;            // a surface has room for a square with this many cells a side
 constexpr int kMaxGrid = 512;
+constexpr float kMinCloth = 0.3f;       // square metres of a level area that can be part of a table with rails
+constexpr float kSteady = 0.01f;        // metres that a table with rails has to move or grow before its outline does
+constexpr float kTableParts = 0.16f;    // metres above or below the rails, for the cloth, the pockets and what lies there
 
 struct Sample { int x, z; float height; bool used; };
-struct Triangle { XrVector3f a, b, c; };
 
-std::vector<Triangle> levelTriangles(const std::vector<SceneMesh::Submesh>& mesh) {
+std::vector<Triangle> upwardTriangles(const std::vector<Submesh>& mesh) {
     std::vector<Triangle> triangles;
     std::vector<XrVector3f> points;
     for (const auto& m : mesh) {
@@ -26,8 +29,9 @@ std::vector<Triangle> levelTriangles(const std::vector<SceneMesh::Submesh>& mesh
         points.clear();
         for (const auto& p : m.positions) points.push_back(transformPoint(toWorld, p));
         for (size_t i = 0; i + 2 < m.indices.size(); i += 3) {
-            const Triangle t{points[m.indices[i]], points[m.indices[i + 1]], points[m.indices[i + 2]]};
-            if (normalize(cross(t.b - t.a, t.c - t.a)).y > kLevelNormal) triangles.push_back(t);
+            Triangle t{points[m.indices[i]], points[m.indices[i + 1]], points[m.indices[i + 2]], 0};
+            t.up = normalize(cross(t.b - t.a, t.c - t.a)).y;
+            if (t.up > 0) triangles.push_back(t);
         }
     }
     return triangles;
@@ -38,16 +42,20 @@ class SampleGrid {
 public:
     explicit SampleGrid(const std::vector<Triangle>& triangles) {
         float maxX = -INFINITY, maxZ = -INFINITY;
-        for (const auto& t : triangles)
+        for (const auto& t : triangles) {
+            if (t.up <= kLevelNormal) continue;
             for (const auto& p : {t.a, t.b, t.c}) {
                 left = std::min(left, p.x);
                 top = std::min(top, p.z);
                 maxX = std::max(maxX, p.x);
                 maxZ = std::max(maxZ, p.z);
             }
+        }
+        if (left > maxX) return;
         columns = std::min(int((maxX - left) / kCell) + 1, kMaxGrid);
         rows = std::min(int((maxZ - top) / kCell) + 1, kMaxGrid);
-        for (const auto& t : triangles) addTriangle(t);
+        for (const auto& t : triangles)
+            if (t.up > kLevelNormal) addTriangle(t);
 
         std::sort(samples.begin(), samples.end(), [](const Sample& a, const Sample& b) {
             return std::tie(a.z, a.x, a.height) < std::tie(b.z, b.x, b.height);
@@ -91,6 +99,25 @@ private:
 
     std::vector<int> m_first;
 };
+
+// Replaces the parts of each table with rails by the whole table. The surfaces go from large to small.
+void joinTables(std::vector<Surface>& surfaces, const std::vector<Triangle>& triangles, float floor) {
+    std::vector<Surface> tables;
+    auto isPart = [&](const Surface& s) {
+        const Surface::Rectangle bounds = s.bounds();
+        const XrVector3f middle = transform(s.pose(), {bounds.x, 0, bounds.z});
+        return std::any_of(tables.begin(), tables.end(), [&](const Surface& table) {
+            const XrVector3f p = transformPoint(rigidInverse(fromPose(table.pose())), middle);
+            return std::abs(p.y) < kTableParts && table.contains(p.x, p.z);
+        });
+    };
+    for (const Surface& s : surfaces) {
+        if (s.area() < kMinCloth || isPart(s)) continue;
+        if (auto table = findRails(s, triangles, floor)) tables.push_back(std::move(*table));
+    }
+    surfaces.erase(std::remove_if(surfaces.begin(), surfaces.end(), isPart), surfaces.end());
+    surfaces.insert(surfaces.end(), tables.begin(), tables.end());
+}
 
 // Turns connected samples into a surface whose grid lines up with its sides.
 // Returns false if it is too small.
@@ -164,10 +191,9 @@ bool makeSurface(const SampleGrid& grid, const std::vector<int>& region, std::ve
 }
 }
 
-std::vector<Surface> findSurfaces(const std::vector<SceneMesh::Submesh>& mesh) {
+std::vector<Surface> findSurfaces(const std::vector<Submesh>& mesh) {
     std::vector<Surface> surfaces;
-    const std::vector<Triangle> triangles = levelTriangles(mesh);
-    if (triangles.empty()) return surfaces;
+    const std::vector<Triangle> triangles = upwardTriangles(mesh);
     SampleGrid grid(triangles);
     if (grid.samples.empty()) return surfaces;
 
@@ -207,14 +233,27 @@ std::vector<Surface> findSurfaces(const std::vector<SceneMesh::Submesh>& mesh) {
             if (region.size() >= kMinCells * kMinCells) makeSurface(grid, region, surfaces);
         }
     }
-    std::sort(surfaces.begin(), surfaces.end(), [](const Surface& a, const Surface& b) { return a.area() > b.area(); });
+    auto sort = [&] { std::sort(surfaces.begin(), surfaces.end(), [](const Surface& a, const Surface& b) { return a.area() > b.area(); }); };
+    sort();
+    joinTables(surfaces, triangles, base);
+    sort();
     return surfaces;
 }
 
 void keepUnchanged(std::vector<Surface>& surfaces, const std::vector<Surface>& old) {
     for (Surface& s : surfaces)
         for (const Surface& o : old) {
+            if (s.isWhole() != o.isWhole()) continue;
             const XrVector3f offset = s.pose().position - o.pose().position;
+            if (s.isWhole()) {
+                // This has to fit well, so it only ignores what noise does.
+                const Surface::Rectangle a = s.bounds(), b = o.bounds();
+                const float turn = 2 * std::acos(std::min(1.0f, std::abs(s.pose().orientation.y * o.pose().orientation.y + s.pose().orientation.w * o.pose().orientation.w)));
+                if (std::abs(offset.y) > 0.01f || std::hypot(offset.x, offset.z) > kSteady || std::abs(a.width - b.width) > kSteady ||
+                    std::abs(a.depth - b.depth) > kSteady || turn * std::max(a.width, a.depth) / 2 > kSteady) continue;
+                s = o;
+                break;
+            }
             if (std::abs(offset.y) < 0.01f && std::hypot(offset.x, offset.z) < 0.04f && std::abs(s.area() - o.area()) < 0.1f * o.area()) {
                 s = o;
                 break;

@@ -98,6 +98,7 @@ private:
     void chooseAnotherSurface();
     void setTerrain(float width, float depth, const XrPosef& pose);
     void updateSurfaces(XrTime displayTime);
+    std::string recordingFile(double time);
     Mat4 terrainToWorld() const { return ::terrainToWorld(m_terrainPose, *m_terrain); }
     LiveDepth::Base terrainBase() const;
     void buildOverlay(const XrPosef& head);
@@ -144,6 +145,8 @@ private:
     XrTime m_lastDepth = 0;
     std::future<Scan> m_scan;                // running in the background; it alone uses m_sceneMesh
     std::vector<Surface> m_surfaces;
+    std::string m_recording;                 // where the room goes while the user chooses a surface, if that is wanted
+    double m_lastRecording = 0;
     PFN_xrCreateAnchorSpaceANDROID m_createAnchor = nullptr;  // null if the headset has no anchors
     bool m_handInteraction = false;  // whether it recognises pinches
     bool m_meshingSupported = false;

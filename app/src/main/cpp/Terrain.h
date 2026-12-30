@@ -69,7 +69,7 @@ struct GeneratorSettings {
 // are in metres. The faults are ported from Terrain.cpp in HoloLensTerrainGenDemo.
 class Terrain {
 public:
-    static constexpr float kMinSide = 0.15f, kMaxArea = 8.0f;  // metres and square metres
+    static constexpr float kMinSide = 0.15f, kMaxArea = 8.5f;  // metres and square metres
 
     Terrain(float widthMetres, float depthMetres, const GeneratorSettings& settings, unsigned seed);
 

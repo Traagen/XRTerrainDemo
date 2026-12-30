@@ -64,7 +64,7 @@ SceneMeshRenderer::~SceneMeshRenderer() {
     for (auto& b : m_vertices) m_vk.destroy(b);
 }
 
-std::vector<SceneMeshRenderer::Vertex> SceneMeshRenderer::buildTriangles(const std::vector<SceneMesh::Submesh>& submeshes) {
+std::vector<SceneMeshRenderer::Vertex> SceneMeshRenderer::buildTriangles(const std::vector<Submesh>& submeshes) {
     std::vector<Vertex> triangles;
     std::vector<XrVector3f> positions;
     std::vector<float> up;

@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <filesystem>
 #include <string>
 #include <utility>
 
@@ -35,7 +36,7 @@ constexpr float kMaxGazeAngle = 0.4f, kSwitchMargin = 0.09f;  // radians, about 
 constexpr float kAimMargin = 0.15f;  // metres around the terrain that still count as pointing at it
 constexpr uint32_t kMaxPermissionRequests = 5;
 constexpr XrDuration kMaxDepthAge = 500'000'000;  // nanoseconds
-constexpr double kMeshInterval = 0.5;  // seconds
+constexpr double kMeshInterval = 0.5, kRecordingInterval = 3;  // seconds
 
 constexpr Color kSurfaceEdge{0.1f, 0.4f, 1.0f, 0.8f};
 constexpr Color kPreviewFill{0.1f, 0.6f, 0.2f, 0.3f}, kPreviewEdge{0.4f, 1.0f, 0.5f, 1.0f};
@@ -647,6 +648,28 @@ bool App::ask(const char* permission, uint32_t& requests) {
     return true;
 }
 
+// Where to save the room now, or nothing. It is only recorded while the user chooses a surface, and if there is a
+// folder for it, which the readme explains. Each choice gets a file, which ends up with the room as it was then.
+std::string App::recordingFile(double time) {
+    if (m_terrain) {
+        m_recording.clear();
+        return {};
+    }
+    if (time - m_lastRecording < kRecordingInterval) return {};
+    m_lastRecording = time;
+    std::error_code error;
+    const std::string folder = std::string(m_app->activity->internalDataPath) + "/recordings";
+    if (!std::filesystem::is_directory(folder, error)) return {};
+    if (m_recording.empty()) {
+        const time_t date = std::time(nullptr);
+        char name[64];
+        strftime(name, sizeof(name), "/room-%Y%m%d-%H%M%S.xrm", localtime(&date));
+        m_recording = folder + name;
+        LOGI("Recording the room in %s", m_recording.c_str());
+    }
+    return m_recording;
+}
+
 // Reads the room and finds surfaces in the background, because that can take longer than a frame.
 void App::updateSurfaces(XrTime displayTime) {
     const double time = now();
@@ -668,12 +691,14 @@ void App::updateSurfaces(XrTime displayTime) {
     XR_CHECK(xrLocateSpace(m_viewSpace, m_space, displayTime, &head));
     if (!(head.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT)) return;
     m_lastMeshTime = time;
-    m_scan = std::async(std::launch::async, [mesh = m_sceneMesh.get(), choosing = m_terrain == nullptr, space = m_space, displayTime, centre = head.pose.position] {
+    m_scan = std::async(std::launch::async, [mesh = m_sceneMesh.get(), choosing = m_terrain == nullptr, space = m_space, displayTime, centre = head.pose.position,
+                                             recording = recordingFile(time)] {
         Scan scan;
         scan.valid = mesh->update(space, displayTime, centre);
         if (!scan.valid) return scan;
         scan.triangles = SceneMeshRenderer::buildTriangles(mesh->submeshes());
         if (choosing) scan.surfaces = findSurfaces(mesh->submeshes());
+        if (!recording.empty() && !saveRoom(recording, mesh->submeshes())) LOGE("Could not record the room");
         return scan;
     });
 }

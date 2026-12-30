@@ -48,3 +48,11 @@ add_executable(TerrainTests EXCLUDE_FROM_ALL ${CMAKE_CURRENT_SOURCE_DIR}/../test
 target_include_directories(TerrainTests PRIVATE ${SHARED})
 target_compile_definitions(TerrainTests PRIVATE NOMINMAX)
 target_compile_options(TerrainTests PRIVATE /W4 /utf-8 /permissive-)
+
+# So does this. With files that the headset recorded, it shows what it finds in those instead.
+add_executable(SurfaceTests EXCLUDE_FROM_ALL ${CMAKE_CURRENT_SOURCE_DIR}/../tests/SurfaceTests.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../tests/SimulatedRoom.cpp
+    ${SHARED}/RailedTable.cpp ${SHARED}/RoomMesh.cpp ${SHARED}/Surface.cpp ${SHARED}/SurfaceFinder.cpp)
+target_include_directories(SurfaceTests PRIVATE ${SHARED})
+target_include_directories(SurfaceTests SYSTEM PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/include)
+target_compile_definitions(SurfaceTests PRIVATE NOMINMAX _USE_MATH_DEFINES _CRT_SECURE_NO_WARNINGS)
+target_compile_options(SurfaceTests PRIVATE /W4 /utf-8 /permissive-)

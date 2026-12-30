@@ -1,21 +1,11 @@
 #pragma once
-#include "Common.h"
-#include <vector>
+#include "RoomMesh.h"
 
 // The headset's 3D mesh of the room, from XR_ANDROID_scene_meshing. It plays the part of the
 // original's spatial mapping. Needs the SCENE_UNDERSTANDING_FINE permission.
 class SceneMesh {
 public:
     static constexpr const char* kPermission = "android.permission.SCENE_UNDERSTANDING_FINE";
-
-    // One block of the room. Positions and normals are in the space of the pose.
-    struct Submesh {
-        XrUuid id{};
-        XrTime updated = 0;
-        XrPosef pose{};
-        std::vector<XrVector3f> positions, normals;
-        std::vector<uint32_t> indices;
-    };
 
     SceneMesh(XrInstance instance, XrSession session);
     ~SceneMesh();

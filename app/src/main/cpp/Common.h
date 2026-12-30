@@ -1,5 +1,6 @@
 #pragma once
 #include <vulkan/vulkan.h>
+#include <cstdint>
 #include <cstdlib>
 
 #ifdef __ANDROID__
@@ -22,7 +23,9 @@ F xrFunction(XrInstance instance, const char* name) {
     return function;
 }
 #else
-// The Windows build has no OpenXR, but the shared code uses its math types.
+// The Windows build has no OpenXR, but the shared code uses its math types, and the tests its mesh of the room.
+struct XrUuid { uint8_t data[16]; };
+using XrTime = int64_t;
 struct XrVector2f { float x, y; };
 struct XrVector3f { float x, y, z; };
 struct XrQuaternionf { float x, y, z, w; };

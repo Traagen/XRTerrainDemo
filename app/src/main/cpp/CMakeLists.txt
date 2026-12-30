@@ -13,7 +13,7 @@ compile_shaders(terrain.vert terrain.frag overlay.vert overlay.frag solid.vert s
 
 set(GLUE ${ANDROID_NDK}/sources/android/native_app_glue)
 add_library(xrterrain SHARED
-    main.cpp App.cpp DepthSensor.cpp HandOccluder.cpp LiveDepth.cpp Permissions.cpp SceneMesh.cpp SceneMeshRenderer.cpp Surface.cpp SurfaceFinder.cpp XrVulkanPlatform.cpp
+    main.cpp App.cpp DepthSensor.cpp HandOccluder.cpp LiveDepth.cpp Permissions.cpp RailedTable.cpp RoomMesh.cpp SceneMesh.cpp SceneMeshRenderer.cpp Surface.cpp SurfaceFinder.cpp XrVulkanPlatform.cpp
     ${SHARED_SOURCES}
     ${GLUE}/android_native_app_glue.c ${SPV_FILES})
 set_source_files_properties(${FAST_MATH_SOURCES} PROPERTIES COMPILE_OPTIONS "-O3;-ffast-math")

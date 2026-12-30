@@ -59,13 +59,23 @@ Surface::Outline smooth(Surface::Outline loop) {
 }
 
 Surface::Surface(const XrPosef& pose, float left, float top, int columns, int rows, std::vector<bool> cells)
-    : m_pose(pose), m_left(left), m_top(top), m_columns(columns), m_rows(rows), m_cells(std::move(cells)) {
+    : m_pose(pose), m_left(left), m_top(top), m_columns(columns), m_rows(rows),
+      m_width(columns * kCell), m_depth(rows * kCell), m_cells(std::move(cells)) {
     findOutlines();
 }
 
-float Surface::area() const { return std::count(m_cells.begin(), m_cells.end(), true) * kCell * kCell; }
+Surface::Surface(const XrPosef& pose, float width, float depth)
+    : m_pose(pose), m_left(-width / 2), m_top(-depth / 2), m_columns(int(std::ceil(width / kCell))), m_rows(int(std::ceil(depth / kCell))),
+      m_width(width), m_depth(depth), m_whole(true), m_cells(size_t(m_columns) * m_rows, true) {
+    m_outlines = {{{m_left, m_top}, {-m_left, m_top}, {-m_left, -m_top}, {m_left, -m_top}}};
+}
+
+float Surface::area() const { return m_whole ? m_width * m_depth : std::count(m_cells.begin(), m_cells.end(), true) * kCell * kCell; }
+
+Surface::Rectangle Surface::bounds() const { return {m_left + m_width / 2, m_top + m_depth / 2, m_width, m_depth}; }
 
 bool Surface::contains(float x, float z) const {
+    if (x > m_left + m_width || z > m_top + m_depth) return false;
     return cell(int(std::floor((x - m_left) / kCell)), int(std::floor((z - m_top) / kCell)));
 }
 
@@ -106,6 +116,7 @@ void Surface::findOutlines() {
 Surface::Rectangle Surface::fitRectangle(float x, float z, float maxArea) const {
     const int column = int(std::floor((x - m_left) / kCell)), row = int(std::floor((z - m_top) / kCell));
     if (!cell(column, row)) return {};
+    if (m_whole && area() <= maxArea) return bounds();
 
     // For each row, how far the inside cells run either way from the point's column, narrowed
     // by the rows between it and the point.

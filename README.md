@@ -27,7 +27,7 @@ This is a port of the DirectX version of [HoloLensTerrainGenDemo](https://github
 - Erosion by simulated raindrops, which carve gullies and fill hollows.
 - Photoscanned grass, soil, rock, scree, sand, snow and ice, placed by height, slope and what the erosion did.
 - Soft shadows and sky light, recalculated whenever the terrain changes.
-- Terrains from 15 cm a side up to 8 m², enough for a full-size snooker table.
+- Terrains from 15 cm a side up to 8.5 m², enough to cover a full-size snooker table with its rails.
 - A control panel with sliders for size, height, the generator, the landmarks and the glaciers. Its first page shows which of these are in use.
 
 ## Windows
@@ -50,7 +50,7 @@ In PowerShell, from the project folder:
 $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"   # wherever your Android SDK is
 .\windows\run.bat          # builds, then starts the app
 .\windows\run.bat build    # only builds
-.\windows\run.bat test     # tests the terrain, in about a minute
+.\windows\run.bat test     # tests the surface detection and the terrain, in about a minute
 ```
 
 The program ends up in `windows\build\TerrainDemo.exe`. Close it before you build again, because Windows can't replace a program that is running.
@@ -141,6 +141,32 @@ Short hints in front of you say what to do next, until you point at a surface. L
 The panel starts out to the right of the terrain and follows you. Once you have moved it, it stays there and only turns to face you, until you choose another surface.
 
 Only the hand that points closest to where you look is used, so the other one can rest.
+
+### Pool and snooker tables
+
+The terrain covers the whole table, up to the outside of the rails, and stands on top of them. Nothing needs to be turned on for this: the app recognizes a table by the raised rails all around it. Wherever you point at it, you get all of the table.
+
+The headset has to see the outside of all four rails first. Walk around the table until its outline is one rectangle around the rails. Before that, the outline may only follow the cloth, or be some centimetres off.
+
+This has only been tried in simulated rooms so far, not on a real table.
+
+### Recording a room
+
+To find out why a surface isn't detected well, record the headset's mesh of the room and look at it on a PC. This needs a debug build, and is off until you make a folder for it:
+
+```powershell
+& $adb shell run-as com.traagen.xrterraindemo mkdir -p files/recordings
+```
+
+From then on, the app saves the room every three seconds while you choose a surface, without needing the PC. Each time you choose one, there is a new file, of a few megabytes. The recordings show the shape of the room and of everyone in it, but no images. To fetch and look at them, and then delete them and stop recording:
+
+```powershell
+cmd /c "$adb exec-out run-as com.traagen.xrterraindemo tar c -C files recordings > recordings.tar"
+tar xf recordings.tar
+.\windows\run.bat test                                                    # also builds the program below
+.\windows\build\SurfaceTests.exe (Get-Item recordings\*.xrm).FullName   # draws each as an .svg file beside it
+& $adb shell run-as com.traagen.xrterraindemo rm -r files/recordings
+```
 
 ### Troubleshooting
 
@@ -250,10 +276,12 @@ The model treats the terrain as a mountain range 15 km across. Real ice ages tak
 | `app/src/main/cpp/shaders` | GLSL shaders, which both builds compile |
 | `app/src/main/assets` | The font, and the materials for the headset (ASTC) |
 | `windows` | The Windows app, its build files and its materials (BC7) |
-| `tests` | Checks that a terrain depends on nothing but its size, seed and settings, for every generator |
+| `tests` | Checks that a terrain depends on nothing but its size, seed and settings, for every generator, and that surfaces are found in simulated rooms, such as one with a pool table |
 | `tools/pack_materials.py` | Makes the material files from the original scans |
 
 The terrain is in `Terrain`, `SpectralNoise`, `RidgedNoise`, `RiverErosion`, `RidgeGrowth`, `SandDunes`, `Landmarks`, `GlacialErosion`, `IceFlow`, `Erosion` and `TerrainLighting`. `GrowingTerrain` runs all of these in the background, a step for each frame. The drawing is in `TerrainRenderer`, and the control panel is in `Hud`.
+
+`SurfaceFinder` finds the surfaces in the headset's mesh of the room, and `RailedTable` recognizes tables with rails among them. `SurfaceTests` tries both in rooms that `SimulatedRoom` makes up. A virtual headset walks around in those, with noise, blur and gaps in what it sees. `SurfaceTests.exe --pictures folder` draws them all.
 
 To add a generator, give it a group in `GeneratorSettings` and a `Method`, handle that in the `switch`es and `advance` of `Terrain`, and add its name and sliders to `Hud`. `tests` has a list of generators too.
 

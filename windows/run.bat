@@ -1,5 +1,5 @@
 @echo off
-rem Builds the Windows version and starts it. "run.bat build" only builds, and "run.bat test" tests the terrain.
+rem Builds the Windows version and starts it. "run.bat build" only builds, and "run.bat test" tests the surface detection and the terrain.
 rem Needs the Android SDK folder in ANDROID_HOME, or in G:\Android\Sdk, with the NDK and CMake that
 rem the headset app uses, and Visual Studio or its Build Tools with C++.
 setlocal
@@ -21,7 +21,8 @@ if /i not "%1"=="build" start "" "%OUT%\TerrainDemo.exe"
 exit /b 0
 
 :test
-"%TOOLS%\cmake.exe" --build "%OUT%" --target TerrainTests || goto failed
+"%TOOLS%\cmake.exe" --build "%OUT%" --target TerrainTests SurfaceTests || goto failed
+"%OUT%\SurfaceTests.exe" || exit /b 1
 "%OUT%\TerrainTests.exe"
 exit /b %errorlevel%
 

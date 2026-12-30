@@ -1,7 +1,7 @@
 #pragma once
 #include "LiveDepth.h"
 #include "OverlayRenderer.h"
-#include "SceneMesh.h"
+#include "RoomMesh.h"
 #include <optional>
 
 // Draws the room mesh, either as a wireframe with level upward-facing triangles in green, or
@@ -18,7 +18,7 @@ public:
     using Base = LiveDepth::Base;
 
     // Can run on any thread.
-    static std::vector<Vertex> buildTriangles(const std::vector<SceneMesh::Submesh>& submeshes);
+    static std::vector<Vertex> buildTriangles(const std::vector<Submesh>& submeshes);
     void setTriangles(std::vector<Vertex> triangles);
     void setBase(const std::optional<Base>& base);
 
